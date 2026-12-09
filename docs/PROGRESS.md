@@ -5,27 +5,47 @@ Plan and build guide: `docs/BUILD_PLAN.md`. Spec: `docs/MASTER_CONTEXT.md` (sect
 Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
-- **Phase:** P0 Setup
-- **Next task:** P0.1 Push the repo to a private GitHub repository
-- **Acceptance:** repo exists and the first push succeeded
+- **Phase:** P0 Setup. **Gate review 2026-12-09: NO-GO** (details in Notes, "P0 gate review").
+- **Next task:** close P0, in this order: (1) push the pending changes and read the CI run; tick P0.5 only when it
+  is green; (2) owner: run the P0.4 commands on a machine with Docker, or waive P0.4 explicitly; (3) re-run the
+  P0 gate review.
+- **Acceptance:** gate = 148 tests pass incl. the 3 workflow tests (met) + stack healthy (P0.4) + CI green (P0.5).
+  P1 does not start until the gate is GO or you waive items in writing.
 
 ## Waiting on the owner
 - Two or three real sample circulars and the target regulator (needed by P4, P5)
 - Which cloud LLM provider, with a zero-retention enterprise endpoint in an approved region? (P3.1)
+- Add `GRAFANA_ADMIN_PASSWORD=` to `.env.example` (Claude cannot read or edit `.env.*`). Also confirm the GitHub
+  ruleset on `main` (no deletion, no force-push) under Settings > Rules: Claude could not read it.
+- Run the P0.4 commands on a machine with Docker, or waive P0.4 so P1 can start.
+- Object store: `minio/minio` is not pullable from Docker Hub (checked 2026-12-09). Pick a verified `quay.io/minio`
+  tag or a replacement (`/decision`; licences in `docs/LICENSES.md`). Needed by P2.3, not by `make up`.
 
 ## Phases and tasks
 
 ### P0 Setup (exit gate: everything that was never run has run)
-- [ ] P0.1 Push repo to a private GitHub repository
-- [ ] P0.2 Local setup: virtualenv, `pip install -e ".[dev]"`, `make test-fast` green (130 passed, 3 skipped)
+- [x] P0.1 Push repo to a private GitHub repository.
+  Evidence (2026-12-09): `gh api repos/amjathhussain31/reg-rule-engine --jq '{private,visibility}'` ->
+  `{"private":true,"visibility":"private"}` (it was public earlier that day; the owner changed it);
+  `git ls-remote origin main` -> `0767262...`.
+- [x] P0.2 Local setup: virtualenv, `pip install -e ".[dev]"`, `make test-fast` green (130 passed, 3 skipped).
+  Evidence (2026-12-09, web VM, fresh Python 3.12.3 venv, working tree incl. the `pyproject.toml` fix that is
+  uncommitted until the next push): `pip install -e ".[dev]"` exit 0; `pytest -m "not slow" -q` -> 133 passed
+  (130 + the 3 workflow tests that no longer skip). Not tried on the owner's own machine.
 - [x] P0.3 Run the 3 skipped Temporal workflow tests on a machine with internet (Temporal test server download).
   Evidence (2026-12-09, web VM, Python 3.12.3, temporalio 1.38.0):
   `python -m pytest tests/integration/test_workflow.py -k "happy_path or self_approval or not_applicable"`
   -> 3 passed in 3.12s. First attempt skipped: the proxy returned 403 for `temporal.download`; fixed by adding
   that host to the allowlist of the personal environment `reg-rule-engine`.
 - [ ] P0.4 `make up` on a machine with Docker; fix and pin image tags; record versions and licences in docs/LICENSES.md
-- [ ] P0.5 First CI run on GitHub green; fix the workflow file if needed
+  **P0.4 deferred: needs a machine with Docker.** Tags pinned and validated statically; commands in Notes below.
+- [ ] P0.5 First CI run on GitHub green; fix the workflow file if needed.
+  First run (2026-12-09, commit `0767262`, run 48351550892) FAILED in all 3 jobs at `pip install -e ".[dev]"`:
+  setuptools "Multiple top-level packages discovered in a flat-layout". Fixed in `pyproject.toml`; actions pinned to
+  SHAs. Reproduced and verified in a clean Python 3.12 venv (all CI steps pass), NOT yet re-run on GitHub: tick
+  only after a green run on `main`.
 - **Gate:** 148 tests pass including the 3 workflow tests; stack healthy; CI green
+  **Gate review 2026-12-09: NO-GO.** Tests: met. Stack: not verifiable here. CI: not met. See Notes.
 
 ### P1 Contracts and data layer (spec 12, 27)
 - [ ] P1.1 `services/contracts`: ids, errors, shared models, protocols (27.1 to 27.6), with fakes
@@ -105,6 +125,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Gate:** release candidate tagged; demo rehearsed
 
 ## Done
+- P0.1 (2026-12-09): repo is private and `main` is pushed (evidence on the P0.1 line above).
+- P0.2 (2026-12-09): clean-venv install and tests pass (evidence on the P0.2 line above).
 - P0.3 (2026-12-09): the 3 Temporal workflow tests ran and passed (evidence on the P0.3 line above).
 - Sprint 1 (before this plan): DSL core, both evaluators, differential and mutation tests, registry models,
   gateway skeleton, Temporal workflow written (unrun). Evidence: `make test` 145 passed, 3 skipped.
@@ -113,12 +135,84 @@ Evidence rule: a task is ticked only with the command that proved it.
 - Decided 2026-12-08: phase order P0 to P10 stands; no external deadline reorders it.
 - Decided 2026-12-08: one person builds the whole solution in Claude Code; no team roles.
 - Decided 2026-12-08: cloud-only models (ADR 0001, revises D5).
-- Unrun so far: Docker Compose stack (no Docker daemon seen in the web VM), GitHub CI.
+- Unrun so far: Docker Compose stack (no Docker daemon in the web VM; P0.4 deferred). GitHub CI ran once and failed
+  at install; the fix has not yet been re-run on GitHub.
 - Web VM: the Temporal test server needs `temporal.download` on the environment's network allowlist. A fresh VM
   also has no Python packages installed and defaults to Python 3.13 (project targets 3.12); see `docs/WEB_GUIDE.md`.
+
+### P0 gate review (2026-12-09): NO-GO
+| Gate item | Result | Evidence |
+|---|---|---|
+| 148 tests pass incl. the 3 workflow tests | MET | `PY=<venv>/bin/python make test` -> `148 passed in 216.27s` (web VM, Python 3.12.3, scratch venv, no skips) |
+| Stack healthy | NOT VERIFIABLE here | no Docker daemon; deferred as P0.4 |
+| CI green | NOT MET | run 48351550892 on `0767262` failed; the fix is verified locally only, not yet pushed |
+
+Tasks: P0.1 repo existed but was PUBLIC when reviewed; the owner then made it private (now met). P0.2 met. P0.3 met.
+P0.4 deferred. P0.5 not met yet.
+
+Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer could run the tests (their VM lacks
+`temporalio`); ruff passed there.
+- `invariant-guardian`: PASS. No invariant touched (no service code changed). Stale statements it found are fixed.
+- `security-reviewer`: BLOCK, 2 High. I verified both:
+  1. `.claude/settings.json`: the allow rule `git push origin claude/*` is too wide. With the current rules these match
+     no deny rule: `git push origin claude/x --delete main`, `... -f main`, `... -fq`, `... :main` (the `-f` deny
+     only matches when `-f` is the last word; I had wrongly described it as "anywhere"). Proposed fix: replace the
+     wildcard allows by exact commands (`git push -u origin HEAD`, `git push origin HEAD:main`) and deny `--delete`,
+     `-d` and `:` refspecs. Do not use a broad `*-f*` deny: it would block branch names such as `claude/fix-x`.
+     The only real wall is a GitHub ruleset on `main` that blocks deletion and non-fast-forward pushes.
+  2. No `.dockerignore`: `COPY . .` copies `.env` and `.git` into the image. Fix: add `.dockerignore`.
+- Medium (ports verified by me, the rest as reported): every compose port binds to all interfaces and Grafana has no
+  admin password set (bind to `127.0.0.1:`); `git diff *` / `git log *` accept `--output=<path>`; `ci.yml` has no
+  `permissions: contents: read`, no `persist-credentials: false`, no job timeouts.
+- Low: Python dependencies are `>=` with no lock file; `pyproject` installs a top-level package named `data` (clash
+  risk, accepted for now); images are pinned by tag, not by digest; only Postgres has a healthcheck.
+- Fixes applied 2026-12-09 (owner approved each diff): both High and the Medium items.
+  `settings.json`: only `git push origin HEAD:main` is allowed; force, delete, `:` and `+` refspec pushes and
+  `git diff|log|show --output=` are denied. Verified live with `--dry-run` probes through Claude Code's real permission
+  check: `--delete`, `-d`, `-f` after the refspec, `-uf`, `--force-with-lease`, `+HEAD:main`, `:main` (two forms) and the
+  three `--output=` forms were all DENIED; ordinary `git log` and `git diff` still run. My first `:` rule ended in `:*`
+  and did NOT match (that probe ran and printed `[deleted] main`); fixed by writing `:**`.
+  Still only a prompt, not a denial: indirect forms such as `git -C . push ...`; the GitHub ruleset is the wall.
+  `.dockerignore` added (not tested: no Docker). Compose: every port bound to `127.0.0.1`; Grafana admin password
+  from `GRAFANA_ADMIN_PASSWORD`, no default (compose refuses to start without it). `ci.yml`: `permissions:
+  contents: read` and a timeout on each job. Docs aligned to straight-to-main.
+  Still open: `persist-credentials: false` on checkout, a dependency lock file, digest pins, more healthchecks.
+
+### P0.4 deferred: needs a machine with Docker
+The web VM has the Docker CLI but no daemon (`/var/run/docker.sock` missing), so the stack has never started.
+Done without Docker (2026-12-09): every image in `docker-compose.yml` and the `Dockerfile` is pinned to a version
+tag that exists on Docker Hub; `docker compose config -q` and `make compose-lint` pass. MinIO could not be pinned
+(see "Waiting on the owner"); it sits in profile `objectstore`, so `make up` does not pull it.
+Run on your own computer, in the repo root, and paste back anything that fails:
+```bash
+git pull origin main
+export GRAFANA_ADMIN_PASSWORD='choose-a-password'   # required, no default (or a git-ignored .env)
+docker compose config -q            # file parses; no output = ok
+docker compose pull                 # every pinned tag must exist; any "not found" = stop and report
+make compose-lint
+make up                             # postgres, temporal, opa, keycloak, prometheus, grafana
+docker compose ps                   # wait ~60 s (Keycloak is slow); postgres must show "healthy"
+docker compose exec postgres psql -U regengine -d regengine -c "\dx"        # expect extension "vector"
+curl -s -o /dev/null -w "temporal-ui %{http_code}\n" http://localhost:8233   # expect 200
+curl -s -o /dev/null -w "opa %{http_code}\n"         http://localhost:8181/health   # expect 200
+curl -s -o /dev/null -w "prometheus %{http_code}\n"  http://localhost:9090/-/ready  # expect 200
+curl -s -o /dev/null -w "grafana %{http_code}\n"     http://localhost:3000/api/health  # expect 200
+curl -s -o /dev/null -w "keycloak %{http_code}\n"    http://localhost:8080/   # expect 200 or 302
+make app                            # builds the image, starts gateway + 4 workers
+curl -s http://localhost:8000/healthz
+docker compose --profile app ps     # all "running"
+docker compose logs worker-orchestration | tail -20
+docker compose config --images | grep -v '^reg-rule-engine' | xargs -n1 docker image inspect --format '{{index .RepoDigests 0}}'
+make down
+```
+The last `inspect` line prints each image's digest; record versions and digests in `docs/LICENSES.md` (P0.4 asks for it).
 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
-| 2026-12-09 | Web workflow adaptation (docs) | Committed `44a01b4` on a `claude/` branch: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. Not yet on `main`. |
+| 2026-12-09 | Web workflow adaptation (docs) | `44a01b4`: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. On `main` since `0767262`. |
 | 2026-12-09 | P0.3 | Passed: 3 workflow tests ran. First try skipped (proxy 403 on `temporal.download`); host then allowed. |
+| 2026-12-09 | P0.5 CI check | CI failed on `0767262` (pip install, flat-layout). Fix verified locally: clean venv, `pip install -e`, ruff, schemas, compose lint, 133 fast tests, 20 differential tests, pip-audit clean. Re-run on GitHub pending. |
+| 2026-12-09 | P0.4 Docker | Deferred: no Docker daemon. Images pinned and verified on Docker Hub; `docker compose config` ok; MinIO blocked. |
+| 2026-12-09 | P0 gate review | NO-GO. `make test` 148 passed in 216.27s; CI red on `0767262` (fix pending push); repo is public; security-reviewer BLOCK (2 High, verified); invariant-guardian PASS. |
+| 2026-12-09 | P0 security fixes | Applied the 4 approved fixes; docs aligned to straight-to-main. 11 bypass commands DENIED through the real permission check (one rule fixed after its first probe failed). P0 gate re-run and the CI run on GitHub pending. |
