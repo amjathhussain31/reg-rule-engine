@@ -1,0 +1,146 @@
+{
+  "$defs": {
+    "Clause": {
+      "additionalProperties": false,
+      "properties": {
+        "circular_id": {
+          "title": "Circular Id",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Path",
+          "type": "array"
+        },
+        "refers_to": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Refers To",
+          "type": "array"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "circular_id",
+        "path",
+        "text"
+      ],
+      "title": "Clause",
+      "type": "object"
+    },
+    "Label": {
+      "description": "Ordered so that max() is the label join: an output inherits the highest input label.",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "title": "Label",
+      "type": "integer"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "clauses": {
+      "items": {
+        "$ref": "#/$defs/Clause"
+      },
+      "title": "Clauses",
+      "type": "array"
+    },
+    "content_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Content Hash",
+      "type": "string"
+    },
+    "effective_from": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Effective From"
+    },
+    "id": {
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "issued": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Issued"
+    },
+    "label": {
+      "$ref": "#/$defs/Label",
+      "default": 0
+    },
+    "source_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Url"
+    },
+    "supersedes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Supersedes",
+      "type": "array"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "content_hash",
+    "title"
+  ],
+  "title": "Circular",
+  "type": "object"
+}

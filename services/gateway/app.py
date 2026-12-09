@@ -1,0 +1,153 @@
+"""Model gateway: one governed, audited, swappable entry point for every LLM call.
+
+Decision flow (see design doc 29.6): authenticate -> derive data class from the labels of the
+input artefacts (never from the caller) -> filter candidates by policy -> check budget ->
+call with failover among ALLOWED candidates only -> audit (hashes, not text) -> respond.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+import uuid
+from datetime import UTC, datetime
+from typing import Protocol
+
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse
+
+from services.registry.labels import Label, join
+
+from .adapters import ProviderAdapter, ProviderError
+from .audit import AuditRecord, AuditSink
+from .config import GatewayConfig
+from .policy import Denied, eligible_models
+
+
+class LabelStore(Protocol):
+    def get(self, artifact_id: str) -> Label | None: ...
+
+
+class InMemoryLabelStore:
+    def __init__(self, labels: dict[str, Label] | None = None):
+        self.labels = dict(labels or {})
+
+    def get(self, artifact_id: str) -> Label | None:
+        return self.labels.get(artifact_id)
+
+
+def _sha(obj) -> str:
+    return "sha256:" + hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
+
+
+def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, ProviderAdapter],
+               audit: AuditSink) -> FastAPI:
+    app = FastAPI(title="Model Gateway", version="0.1.0")
+    spent: dict[str, int] = {}  # case_id -> tokens used (in-memory for Sprint 1; Postgres later)
+
+    def authenticate(authorization: str | None) -> str | None:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            return None
+        digest = hashlib.sha256(authorization[7:].strip().encode()).hexdigest()
+        for agent, a in cfg.agents.items():
+            if hmac.compare_digest(digest, a.token_sha256):
+                return agent
+        return None
+
+    @app.get("/healthz")
+    async def healthz():
+        return {"status": "ok", "deployment_mode": cfg.global_.deployment_mode}
+
+    @app.post("/v1/chat/completions")
+    async def chat(request: Request,
+                   authorization: str | None = Header(default=None),
+                   x_case_id: str | None = Header(default=None),
+                   x_task: str | None = Header(default=None),
+                   x_input_artifacts: str | None = Header(default=None),
+                   x_exclude_families: str | None = Header(default=None)):
+        call_id, t0 = str(uuid.uuid4()), time.monotonic()
+        agent = authenticate(authorization)
+        artifacts = [a.strip() for a in (x_input_artifacts or "").split(",") if a.strip()]
+        rec = AuditRecord(call_id=call_id, ts=datetime.now(UTC).isoformat(), agent=agent or "unauthenticated",
+                          case_id=x_case_id or "", task=x_task or "", input_artifacts=artifacts,
+                          deployment_mode=cfg.global_.deployment_mode, outcome="denied")
+
+        def finish(resp: JSONResponse, **kw) -> JSONResponse:
+            for k, v in kw.items():
+                setattr(rec, k, v)
+            rec.latency_ms = int((time.monotonic() - t0) * 1000)
+            audit.write(rec)
+            return resp
+
+        if agent is None:
+            return finish(_error(401, "unauthenticated", "invalid or missing service token"), reason="bad token")
+        if not (x_case_id and x_task):
+            return finish(_error(400, "missing_headers", "X-Case-Id and X-Task are required"), reason="headers")
+        if x_task not in cfg.agents[agent].tasks:
+            return finish(_error(403, "task_not_allowed", f"agent {agent!r} may not run task {x_task!r}"),
+                          reason="task not allowed")
+        if not artifacts:
+            return finish(_error(403, "unlabelled_input", "X-Input-Artifacts is required: every prompt must name "
+                                 "its labelled inputs"), reason="no input artifacts")
+        looked_up = [labels.get(a) for a in artifacts]
+        if any(lbl is None for lbl in looked_up):
+            return finish(_error(403, "unlabelled_input", "an input artefact has no classification label"),
+                          reason="unknown artifact")
+        data_class = join(looked_up)  # an agent can never assert a lower class than its inputs
+        rec.data_class = data_class.name.lower()
+
+        try:
+            body = await request.json()
+            messages = body["messages"] if isinstance(body, dict) else None
+        except (ValueError, KeyError):
+            messages = None
+        if not isinstance(messages, list) or not messages:
+            return finish(_error(400, "bad_request", "body must contain a non-empty 'messages' list"),
+                          reason="bad body")
+
+        excl = frozenset(f.strip() for f in (x_exclude_families or "").split(",") if f.strip())
+        try:
+            candidates = eligible_models(cfg, x_task, data_class, excl)
+        except Denied as d:
+            return finish(_error(d.status, d.code, str(d)), reason=d.code)
+        rec.candidates = candidates
+        if not candidates:
+            return finish(_error(503, "policy_unavailable", "no approved model is allowed for this data class"),
+                          outcome="policy_unavailable", reason="no eligible model")
+        if spent.get(x_case_id, 0) >= cfg.global_.max_tokens_per_case:
+            return finish(_error(429, "budget_exceeded", "token budget for this case is exhausted"),
+                          outcome="budget_exceeded", reason="budget")
+
+        rec.input_hash = _sha(messages)
+        chain: list[str] = []
+        for mid in candidates:
+            m = cfg.models[mid]
+            try:
+                result = await adapters[m.provider].complete(
+                    m.model_name, messages, cfg.global_.temperature, body.get("max_tokens"))
+            except ProviderError as e:
+                chain.append(f"{mid}:failed")
+                rec.reason = str(e)
+                continue
+            chain.append(f"{mid}:ok")
+            tokens = int(result.usage.get("total_tokens", 0))
+            spent[x_case_id] = spent.get(x_case_id, 0) + tokens
+            payload = {
+                "id": call_id, "object": "chat.completion", "model": m.model_name,
+                "choices": [{"index": 0, "finish_reason": "stop",
+                             "message": {"role": "assistant", "content": result.content}}],
+                "usage": result.usage,
+            }
+            resp = JSONResponse(content=payload, headers={
+                "X-Model-Used": mid, "X-Data-Class": rec.data_class, "X-Failover-Chain": ",".join(chain)})
+            return finish(resp, outcome="ok", model_used=mid, provider=m.provider, failover_chain=chain,
+                          output_hash=_sha(result.content), tokens=tokens, reason=None)
+        return finish(_error(502, "all_providers_failed", "every allowed provider failed"),
+                      outcome="all_providers_failed", failover_chain=chain)
+
+    return app

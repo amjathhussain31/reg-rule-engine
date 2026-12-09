@@ -1,0 +1,31 @@
+# NOT yet executed on GitHub (authored offline). First push will show any workflow errors.
+name: ci
+on: [push, pull_request]
+jobs:
+  fast:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: PYTHONPATH=. python tools/export_schemas.py --check
+      - run: PYTHONPATH=. python tools/check_compose.py
+      - run: python -m pytest -m "not slow" -q
+  differential:          # 100k-record differential run, fuzzing and mutation tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest tests/differential -q
+  supply-chain:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pip-audit && pip install -e .
+      - run: pip-audit

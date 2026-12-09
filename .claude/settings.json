@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(make test-fast)", "Bash(make test)", "Bash(make lint)", "Bash(make fuzz *)",
+      "Bash(make schemas)", "Bash(make check-schemas)", "Bash(make compose-lint)",
+      "Bash(python3 -m pytest *)", "Bash(pytest *)", "Bash(ruff *)",
+      "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)",
+      "Bash(git branch *)", "Bash(git add *)", "Bash(git commit *)", "Bash(git switch *)",
+      "Bash(git worktree *)", "Bash(docker compose ps *)", "Bash(docker compose logs *)"
+    ],
+    "ask": [
+      "Bash(git push *)", "Bash(docker compose up *)", "Bash(docker compose down *)",
+      "Bash(pip install *)", "Bash(npm install *)", "Bash(alembic upgrade *)", "Bash(alembic downgrade *)"
+    ],
+    "deny": [
+      "Read(./.env)", "Read(./.env.*)", "Read(./**/*.pem)", "Read(./**/*.key)",
+      "Bash(git push --force *)", "Bash(git push -f *)", "Bash(git reset --hard *)",
+      "Bash(rm -rf *)", "Bash(curl * | sh)", "Bash(curl * | bash)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/session-context.sh" } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard-files.sh" } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Edit|Write",
+        "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/format-python.sh" } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-gate.sh", "timeout": 360 } ] }
+    ]
+  }
+}

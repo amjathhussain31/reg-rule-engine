@@ -1,0 +1,6 @@
+global:
+  scrape_interval: 15s
+scrape_configs:
+  - job_name: prometheus
+    static_configs: [{targets: ["localhost:9090"]}]
+  # gateway and worker metrics endpoints are added when OpenTelemetry/Prometheus export lands (WP1 follow-up)

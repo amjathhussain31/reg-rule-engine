@@ -1,0 +1,304 @@
+{
+  "$defs": {
+    "Action": {
+      "additionalProperties": false,
+      "properties": {
+        "queue": {
+          "minLength": 1,
+          "title": "Queue",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "type": {
+          "const": "raise_alert",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "queue",
+        "severity"
+      ],
+      "title": "Action",
+      "type": "object"
+    },
+    "Aggregate": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "fn": {
+          "enum": [
+            "sum",
+            "count",
+            "min",
+            "max",
+            "count_distinct"
+          ],
+          "title": "Fn",
+          "type": "string"
+        },
+        "group_by": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Group By",
+          "type": "array"
+        },
+        "op": {
+          "enum": [
+            ">=",
+            ">",
+            "<=",
+            "<",
+            "==",
+            "!="
+          ],
+          "title": "Op",
+          "type": "string"
+        },
+        "over": {
+          "title": "Over",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "Value"
+        },
+        "window": {
+          "const": "sliding",
+          "default": "sliding",
+          "title": "Window",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fn",
+        "over",
+        "group_by",
+        "op",
+        "value"
+      ],
+      "title": "Aggregate",
+      "type": "object"
+    },
+    "Effective": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "format": "date",
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "format": "date",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "title": "Effective",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "circular": {
+          "minLength": 1,
+          "title": "Circular",
+          "type": "string"
+        },
+        "clause": {
+          "minLength": 1,
+          "title": "Clause",
+          "type": "string"
+        },
+        "obligation": {
+          "minLength": 1,
+          "title": "Obligation",
+          "type": "string"
+        },
+        "span_hash": {
+          "pattern": "^sha256:",
+          "title": "Span Hash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "circular",
+        "clause",
+        "obligation",
+        "span_hash"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Scope": {
+      "additionalProperties": false,
+      "properties": {
+        "channels": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Channels"
+        },
+        "currency": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Currency"
+        },
+        "segments": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Segments"
+        },
+        "timezone": {
+          "default": "UTC",
+          "title": "Timezone",
+          "type": "string"
+        }
+      },
+      "title": "Scope",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "$ref": "#/$defs/Action"
+    },
+    "aggregate": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Aggregate"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "dsl_version": {
+      "const": "1.0",
+      "title": "Dsl Version",
+      "type": "string"
+    },
+    "effective": {
+      "$ref": "#/$defs/Effective"
+    },
+    "id": {
+      "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "rationale": {
+      "minLength": 1,
+      "title": "Rationale",
+      "type": "string"
+    },
+    "scope": {
+      "$ref": "#/$defs/Scope"
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "approved",
+        "shadow",
+        "canary",
+        "live",
+        "retired",
+        "rejected"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "when": {
+      "title": "When",
+      "type": "string"
+    }
+  },
+  "required": [
+    "dsl_version",
+    "id",
+    "version",
+    "status",
+    "when",
+    "action",
+    "effective",
+    "rationale",
+    "provenance"
+  ],
+  "title": "RuleV1",
+  "type": "object"
+}

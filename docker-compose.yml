@@ -1,0 +1,106 @@
+# Local development stack (Sprint 1). NOT validated by running in the authoring sandbox (no Docker there):
+# run `make up` and fix anything it reports. Image tags marked UNPINNED must be pinned to reviewed
+# versions/digests before the stack is shared. Dev-only credentials below must never reach staging or prod.
+name: reg-rule-engine
+
+x-dev-db: &dev-db
+  POSTGRES_USER: regengine
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-only-change-me}
+  POSTGRES_DB: regengine
+
+services:
+  postgres:                      # application DB: registry, lineage, audit, pgvector
+    image: pgvector/pgvector:pg16        # UNPINNED minor
+    environment: *dev-db
+    ports: ["5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/compose/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U regengine -d regengine"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  temporal:                      # DEV server only (SQLite). Production uses temporalio/server + its own Postgres.
+    image: temporalio/temporal:latest    # UNPINNED; image and `server start-dev` verified on Docker Hub docs
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    ports: ["7233:7233", "8233:8233"]    # gRPC frontend, Web UI
+    volumes: [temporaldata:/data]
+
+  opa:
+    image: openpolicyagent/opa:latest    # UNPINNED
+    command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
+    ports: ["8181:8181"]
+    volumes: ["./policies/opa:/policies:ro"]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest   # UNPINNED
+    command: ["start-dev"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dev-only-change-me}
+    ports: ["8080:8080"]
+
+  minio:                         # object store. NOTE: MinIO is AGPL-3.0 (verified); see docs/LICENSES.md
+    image: minio/minio:latest            # UNPINNED
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-devminio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dev-only-change-me}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+
+  prometheus:
+    image: prom/prometheus:latest        # UNPINNED
+    volumes: ["./deploy/compose/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+
+  grafana:                       # AGPL-3.0 (verified); see docs/LICENSES.md
+    image: grafana/grafana:latest        # UNPINNED
+    ports: ["3000:3000"]
+    depends_on: [prometheus]
+
+  # ---- application services (profile "app"): `docker compose --profile app up --build`
+  gateway:
+    profiles: ["app"]
+    build: .
+    command: ["uvicorn", "services.gateway.serve:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      GATEWAY_CONFIG: /app/policies/models/routes.yaml
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  worker-orchestration:
+    profiles: ["app"]
+    build: .
+    command: ["python", "-m", "services.workflow.temporal.worker"]
+    environment: {WORKER_ROLE: orchestration, TEMPORAL_ADDRESS: "temporal:7233"}
+    depends_on: [temporal]
+
+  worker-agents-light:
+    profiles: ["app"]
+    build: .
+    command: ["python", "-m", "services.workflow.temporal.worker"]
+    environment: {WORKER_ROLE: agents-light, TEMPORAL_ADDRESS: "temporal:7233"}
+    depends_on: [temporal]
+
+  worker-agents-gpu:
+    profiles: ["app"]
+    build: .
+    command: ["python", "-m", "services.workflow.temporal.worker"]
+    environment: {WORKER_ROLE: agents-gpu, TEMPORAL_ADDRESS: "temporal:7233"}
+    depends_on: [temporal]
+
+  worker-backtest:
+    profiles: ["app"]
+    build: .
+    command: ["python", "-m", "services.workflow.temporal.worker"]
+    environment: {WORKER_ROLE: backtest, TEMPORAL_ADDRESS: "temporal:7233"}
+    depends_on: [temporal]
+
+volumes:
+  pgdata:
+  temporaldata:
+  miniodata:

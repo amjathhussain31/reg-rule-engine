@@ -1,0 +1,166 @@
+{
+  "$defs": {
+    "Label": {
+      "description": "Ordered so that max() is the label join: an output inherits the highest input label.",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "title": "Label",
+      "type": "integer"
+    },
+    "Threshold": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "enum": [
+            ">=",
+            ">",
+            "<=",
+            "<",
+            "==",
+            "!="
+          ],
+          "title": "Op",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "value": {
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "value"
+      ],
+      "title": "Threshold",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "title": "Action",
+      "type": "string"
+    },
+    "actor": {
+      "title": "Actor",
+      "type": "string"
+    },
+    "automatable": {
+      "default": "unknown",
+      "enum": [
+        "yes",
+        "partial",
+        "no",
+        "unknown"
+      ],
+      "title": "Automatable",
+      "type": "string"
+    },
+    "clause_id": {
+      "title": "Clause Id",
+      "type": "string"
+    },
+    "condition": {
+      "additionalProperties": true,
+      "title": "Condition",
+      "type": "object"
+    },
+    "deadline_days": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Deadline Days"
+    },
+    "effective_from": {
+      "anyOf": [
+        {
+          "format": "date",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Effective From"
+    },
+    "extraction": {
+      "additionalProperties": true,
+      "title": "Extraction",
+      "type": "object"
+    },
+    "id": {
+      "pattern": "^OBL-[A-Z0-9-]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "label": {
+      "$ref": "#/$defs/Label",
+      "default": 0
+    },
+    "modality": {
+      "enum": [
+        "MUST",
+        "MUST_NOT",
+        "SHOULD",
+        "MAY"
+      ],
+      "title": "Modality",
+      "type": "string"
+    },
+    "span_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Span Hash",
+      "type": "string"
+    },
+    "span_text": {
+      "minLength": 1,
+      "title": "Span Text",
+      "type": "string"
+    },
+    "threshold": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Threshold"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "id",
+    "clause_id",
+    "modality",
+    "actor",
+    "action",
+    "span_text",
+    "span_hash"
+  ],
+  "title": "Obligation",
+  "type": "object"
+}

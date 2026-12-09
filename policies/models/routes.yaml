@@ -1,0 +1,29 @@
+# Cloud-only routing policy (ADR 0001). Model names are placeholders until P3.1 picks the provider and
+# the parity harness has evaluated the models. Tokens are sha256 hashes, never plaintext.
+# One provider, two model tiers. The endpoint must be an enterprise / private endpoint with zero data
+# retention in a region the bank approves: that is what private_endpoint: true asserts, so verify it in
+# the provider contract before setting it. Restricted data (raw transactions) never reaches any model.
+providers:
+  cloud-1: {kind: openai_compatible, base_url: "https://REPLACE-WITH-PROVIDER-ENDPOINT", api_key_env: LLM_API_KEY, timeout_s: 120}
+
+models:
+  cloud-strong: {provider: cloud-1, model_name: PLACEHOLDER-STRONG, family: provider-1-strong, location: cloud, status: approved, classes: [public, internal], private_endpoint: true}
+  cloud-fast:   {provider: cloud-1, model_name: PLACEHOLDER-FAST,   family: provider-1-fast,   location: cloud, status: approved, classes: [public, internal], private_endpoint: true}
+
+routes:
+  applicability:     {candidates: [cloud-fast, cloud-strong]}
+  extraction:        {candidates: [cloud-strong]}
+  extraction_critic: {candidates: [cloud-fast, cloud-strong]}   # critic runs with X-Exclude-Families = author's family
+  policy_mapping:    {candidates: [cloud-strong]}
+  rule_authoring:    {candidates: [cloud-strong]}
+  rule_critic:       {candidates: [cloud-fast, cloud-strong]}
+  impact_narrative:  {candidates: [cloud-fast]}
+
+agents:
+  extractor: {token_sha256: "REPLACE_WITH_SHA256_OF_TOKEN", tasks: [extraction, applicability, policy_mapping, rule_authoring, impact_narrative]}
+  critic:    {token_sha256: "REPLACE_WITH_SHA256_OF_TOKEN_2", tasks: [extraction_critic, rule_critic]}
+
+global:
+  deployment_mode: private_endpoint   # cloud-only; internal data allowed only on private_endpoint models
+  temperature: 0
+  max_tokens_per_case: 800000
