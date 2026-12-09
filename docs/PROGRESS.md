@@ -18,7 +18,11 @@ Evidence rule: a task is ticked only with the command that proved it.
 ### P0 Setup (exit gate: everything that was never run has run)
 - [ ] P0.1 Push repo to a private GitHub repository
 - [ ] P0.2 Local setup: virtualenv, `pip install -e ".[dev]"`, `make test-fast` green (130 passed, 3 skipped)
-- [ ] P0.3 Run the 3 skipped Temporal workflow tests on a machine with internet (Temporal test server download)
+- [x] P0.3 Run the 3 skipped Temporal workflow tests on a machine with internet (Temporal test server download).
+  Evidence (2026-12-09, web VM, Python 3.12.3, temporalio 1.38.0):
+  `python -m pytest tests/integration/test_workflow.py -k "happy_path or self_approval or not_applicable"`
+  -> 3 passed in 3.12s. First attempt skipped: the proxy returned 403 for `temporal.download`; fixed by adding
+  that host to the allowlist of the personal environment `reg-rule-engine`.
 - [ ] P0.4 `make up` on a machine with Docker; fix and pin image tags; record versions and licences in docs/LICENSES.md
 - [ ] P0.5 First CI run on GitHub green; fix the workflow file if needed
 - **Gate:** 148 tests pass including the 3 workflow tests; stack healthy; CI green
@@ -101,6 +105,7 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Gate:** release candidate tagged; demo rehearsed
 
 ## Done
+- P0.3 (2026-12-09): the 3 Temporal workflow tests ran and passed (evidence on the P0.3 line above).
 - Sprint 1 (before this plan): DSL core, both evaluators, differential and mutation tests, registry models,
   gateway skeleton, Temporal workflow written (unrun). Evidence: `make test` 145 passed, 3 skipped.
 
@@ -108,8 +113,12 @@ Evidence rule: a task is ticked only with the command that proved it.
 - Decided 2026-12-08: phase order P0 to P10 stands; no external deadline reorders it.
 - Decided 2026-12-08: one person builds the whole solution in Claude Code; no team roles.
 - Decided 2026-12-08: cloud-only models (ADR 0001, revises D5).
-- Unrun so far: Docker Compose stack, Temporal workflow tests, GitHub CI.
+- Unrun so far: Docker Compose stack (no Docker daemon seen in the web VM), GitHub CI.
+- Web VM: the Temporal test server needs `temporal.download` on the environment's network allowlist. A fresh VM
+  also has no Python packages installed and defaults to Python 3.13 (project targets 3.12); see `docs/WEB_GUIDE.md`.
 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-09 | Web workflow adaptation (docs) | Committed `44a01b4` on a `claude/` branch: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. Not yet on `main`. |
+| 2026-12-09 | P0.3 | Passed: 3 workflow tests ran. First try skipped (proxy 403 on `temporal.download`); host then allowed. |
