@@ -40,7 +40,7 @@ authoring; fast tier for applicability, critics and narrative; `deployment_mode:
 | Progress tracker | `docs/PROGRESS.md` | Phases, tasks, gates, "Now", "Waiting on the owner", session log. Loaded with CLAUDE.md |
 | Spec | `docs/MASTER_CONTEXT.md` | Full architecture and specs (searched by section, never loaded whole) |
 | Decisions | `docs/adr/` | One file per decision; 0001 is cloud-only models |
-| Permissions | `.claude/settings.json` | Tests, lint, git read and commit allowed; push, Docker up, installs, migrations ask; force-push, `rm -rf`, reading `.env` denied |
+| Permissions | `.claude/settings.json` | Tests, lint, git read and commit allowed; pushes to `claude/*` and `main` allowed; Docker up, installs, migrations ask; force-push, `rm -rf`, reading `.env` denied |
 | Hook: file guard | `.claude/hooks/guard-files.sh` | Denies edits to `.env`, keys and generated `schemas/`; asks you before edits to invariant-bearing files |
 | Hook: formatter | `.claude/hooks/format-python.sh` | ruff format and fix on every edited Python file |
 | Hook: stop gate | `.claude/hooks/stop-gate.sh` | If Python changed, runs the fast tests and ruff before Claude may stop; failures send Claude back |
@@ -52,6 +52,8 @@ The four hooks were tested against real inputs. The skills and subagents load wi
 not yet been run inside Claude Code.
 
 ## 3. Start today: step by step
+
+On Claude Code on the web, read `docs/WEB_GUIDE.md` first: steps 1, 2 and 4 below describe a terminal setup.
 
 1. **Install prerequisites:** Python 3.12, Git, `jq`, Docker Desktop. On Windows, work inside WSL so the bash hooks run.
 2. **Install Claude Code:** `curl -fsSL https://claude.ai/install.sh | bash` (macOS, Linux, WSL) or
@@ -71,7 +73,7 @@ not yet been run inside Claude Code.
    - `/kickoff`
    - `Do P0.3: run the three skipped Temporal workflow tests. If any fail, diagnose, fix with tests, and report exactly what ran.`
    - `Do P0.4: run make up, fix anything that fails, pin every image tag to a version you verified, and update docs/LICENSES.md. Show me before changing anything beyond docker-compose.yml.`
-   - `Do P0.5: push and check the GitHub Actions run; fix the workflow if it fails.` (approve the push yourself)
+   - `Do P0.5: push and check the GitHub Actions run; fix the workflow if it fails.` (Claude pushes to `main` at the end of the session; read the CI run yourself)
    - `/gate-review P0`, then `/handoff`
 6. **Every task after that:** `/build-step P1.1`, `/build-step P1.2`, and so on, in the order of `docs/PROGRESS.md`.
 7. **Before P3:** `/decision P3.1 cloud LLM provider and its two model tiers`. When you pick one, put the key in
@@ -86,7 +88,8 @@ not yet been run inside Claude Code.
 4. `/verify`. Claude asks `invariant-guardian` (and `security-reviewer` for gateway, auth, tokens, deployment or
    ingestion) to review the diff, and fixes what they find.
 5. Approve file-guard prompts only when the change keeps every invariant.
-6. Claude commits on a branch. You push and merge after CI is green.
+6. Claude commits on a `claude/` branch, then pushes the branch and `main` (fast-forward only) once tests and lint
+   pass. There is no PR: you review the commits and the CI run on GitHub afterwards.
 7. `/handoff` updates `docs/PROGRESS.md`. Then `/clear` before the next unrelated task.
 
 At the end of each phase: `/gate-review P<n>`, and tag `phase-<n>-done` only on GO.
@@ -96,9 +99,10 @@ At the end of each phase: `/gate-review P<n>`, and tag `phase-<n>-done` only on 
 - **Plan mode for anything over ~30 lines.** Catching a wrong plan is cheaper than undoing code.
 - **Accept-edits mode for routine work.** On a feature branch with the stop gate on, switch with `Shift+Tab` so
   Claude edits without asking per file; the file guard still asks for invariant files.
-- **Run independent tasks in parallel worktrees.** Each terminal gets its own checkout and branch:
-  `claude --worktree p1-contracts` in one terminal and `claude --worktree p2-linter` in another.
-  Good pairs: P1 with P2, P3 with P4, P7 with P8. Merge each branch after its tests pass.
+- **Run independent tasks in parallel web sessions.** Each session is its own cloud VM on its own `claude/` branch.
+  Good pairs: P1 with P2, P3 with P4, P7 with P8. Start both from the latest `main`; the second to push must merge
+  `main` into its branch, rerun the tests and push again (never force). Two sessions at most. Details in
+  `docs/WEB_GUIDE.md`.
 - **Delegate noisy work** to subagents: "use the test-runner subagent to run make test and report only failures".
 - **Keep context small:** `/clear` between tasks, `/compact` midway through a long one, and never load
   `docs/MASTER_CONTEXT.md` whole (Claude searches it by section).
@@ -125,7 +129,7 @@ Sessions are planning estimates for focused 2 to 3 hour sessions, not commitment
 | P9 Hardening | Injection suite, security review, observability, chaos, A2A/MCP, Drools (if in scope) | Is Drools in release 1? | 5-7 |
 | P10 Release | Pinned images, SBOM, evaluation report, demo | - | 2 |
 
-Order follows dependencies: P1 and P2 can run in parallel worktrees; P3 and P4 come before P5; P6 is the first
+Order follows dependencies: P1 and P2 can run in parallel web sessions; P3 and P4 come before P5; P6 is the first
 end-to-end demo. This order stands at full scope.
 
 ## 7. Risks of building solo with Claude Code
@@ -138,3 +142,4 @@ end-to-end demo. This order stands at full scope.
 | Context drift between sessions | `docs/PROGRESS.md`, `/handoff`, session-context hook |
 | Cloud provider not approved by a target bank | ADR 0001 revisit trigger; hybrid is a config change plus a parity run |
 | Scope creep | Phase gates; new technology only via `/decision` |
+| Pushing straight to `main` removes PR review | Tests and lint green before the push, `invariant-guardian` on the diff, CI on every push, you read each commit afterwards, `git revert` to undo |

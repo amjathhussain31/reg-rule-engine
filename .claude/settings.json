@@ -7,15 +7,20 @@
       "Bash(python3 -m pytest *)", "Bash(pytest *)", "Bash(ruff *)",
       "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)",
       "Bash(git branch *)", "Bash(git add *)", "Bash(git commit *)", "Bash(git switch *)",
-      "Bash(git worktree *)", "Bash(docker compose ps *)", "Bash(docker compose logs *)"
+      "Bash(git worktree *)", "Bash(docker compose ps *)", "Bash(docker compose logs *)",
+      "Bash(git push -u origin claude/*)", "Bash(git push origin claude/*)",
+      "Bash(git push origin main)", "Bash(git push -u origin main)", "Bash(git push origin HEAD:main)"
     ],
     "ask": [
-      "Bash(git push *)", "Bash(docker compose up *)", "Bash(docker compose down *)",
+      "Bash(docker compose up *)", "Bash(docker compose down *)",
       "Bash(pip install *)", "Bash(npm install *)", "Bash(alembic upgrade *)", "Bash(alembic downgrade *)"
     ],
     "deny": [
       "Read(./.env)", "Read(./.env.*)", "Read(./**/*.pem)", "Read(./**/*.key)",
       "Bash(git push --force *)", "Bash(git push -f *)", "Bash(git reset --hard *)",
+      "Bash(git push --all*)", "Bash(git push --mirror*)",
+      "Bash(git push * --force*)", "Bash(git push * -f)", "Bash(git push --force-with-lease*)",
+      "Bash(git push * +*)",
       "Bash(rm -rf *)", "Bash(curl * | sh)", "Bash(curl * | bash)"
     ]
   },

@@ -1,0 +1,84 @@
+# Working in Claude Code on the web
+
+This repo was first written for terminal Claude Code. This guide covers the differences when you work from
+claude.ai/code instead. Rules for Claude live in `CLAUDE.md`; this file explains the why.
+
+## 1. How a web session works
+
+- Each session runs in a **cloud VM** that is created fresh, with this repo cloned on a `claude/...` branch.
+  When the session ends (or sits idle), the VM is thrown away. **Only what is pushed survives.**
+- Nothing from your own computer is there: no `.venv`, no Docker daemon of yours, no `.env`.
+- Claude commits on the session branch. At the end of a session it pushes that branch and then pushes to `main`
+  (fast-forward only, never force). There is no pull request.
+- The settings in `.claude/settings.json` allow exactly this: pushes to `claude/*` and to `main`. Force-push,
+  `--all`, `--mirror` and `+refspec` pushes stay denied. These are text patterns, not a wall: they stop honest
+  mistakes, not a determined bypass.
+- Hooks (`.claude/hooks/`) and the file guard are written for terminal use. Whether they all fire in a web
+  session has not been confirmed. Do not rely on them alone; read the test output yourself.
+
+## 2. The loop for every task
+
+1. **Explain.** Claude says what it is building, why, and what alternatives it considered. Ask until it makes sense.
+2. **Plan.** Claude shows files, interfaces and the tests that will prove it. You approve or correct. Nothing is
+   edited before this.
+3. **Build.** Tests first, then code, in small steps with `make test-fast` after each.
+4. **Prove.** `/verify` (tests, lint, schema drift, compose lint). Claude shows the real output and says "not run"
+   for anything it could not run.
+5. **Handoff.** `/handoff` updates `docs/PROGRESS.md` so it travels in the same push as the work.
+6. **Push to `main`.** Only if tests and lint are green. If they are not, Claude stops and tells you why.
+7. **Review afterwards.** Because there is no PR, your review is: open the commit on GitHub, read the diff, and
+   check that CI went green. If something is wrong, ask Claude to fix it forward or use `git revert`.
+8. **Teach-back.** Claude asks you 3 questions about what was built. Answer them; that is how you check you
+   understood.
+
+## 3. Two sessions at once
+
+You can run two web sessions side by side on different phases. Each gets its own VM and its own `claude/` branch.
+
+- Safe pairs, from the build plan: P1 with P2, P3 with P4, P7 with P8. Never run two tasks where one needs the
+  other's output.
+- Start each session from the latest `main`.
+- Hot spots that both sessions touch: `docs/PROGRESS.md` (every handoff edits it) and generated `schemas/`.
+- The session that pushes second will find `main` has moved and its push is refused (force-push is denied, on
+  purpose). Claude should then fetch, merge `main` into its branch, resolve conflicts, rerun `make test-fast`, and
+  push again. Do not tell it to force-push.
+- More than two sessions at once costs more in conflict fixing than it saves.
+
+## 4. What the VM probably cannot do
+
+Observed in a web session of this repo, or likely from how the VM works:
+
+- **Docker.** The `docker` client was installed but no Docker daemon appeared to be reachable. Treat `make up`,
+  `make app` and tasks P0.4 and anything needing the compose stack as "not run" here. Run them on your own
+  computer.
+- **Temporal test server.** The 3 workflow tests download it on first use. If the VM's network allowlist blocks
+  the download, they skip. A skip is not a pass.
+- **Dependencies.** A fresh VM had no packages installed (`duckdb` missing, so `make test-fast` failed at
+  collection). The Stop hook runs `python3 -m pytest` and would block any Python task until they are installed.
+  Fix once: ask Claude to propose an environment setup script (`pip install -e ".[dev]"`); you approve it in the
+  environment settings.
+- **Python version.** The VM default was 3.13; the project targets 3.12 (`python3.12` exists).
+- **Real LLM calls (P3.4).** Need the provider's host on the environment's network allowlist and a key (section 5).
+- **No GPU.** Not needed: ADR 0001 made the model layer cloud-only.
+
+## 5. Secrets
+
+Never put a secret in the repo, in a chat message, in `.env.example`, or in a commit message.
+
+- **First choice: Network secrets** ("API credentials") in the environment settings. The VM's proxy adds the key
+  to requests for that host, so commands in the session never see the value.
+- **Fallback: an environment variable** in the same settings. Anyone who uses that environment, and every
+  command in a session (including Claude's), can read it. The `Read(./.env)` deny rule does **not** protect it.
+- A key for Anthropic's own API can only be an environment variable (Network secrets do not work for it).
+- **Never put deployment credentials in this environment.** Invariant 1: no agent or LLM code path holds them.
+  Only `services/deployment`, in its own zone, ever does.
+- A new session picks up changes to the environment settings; a running one may not.
+- You type secrets into the settings page yourself. Claude never asks you to paste one into chat.
+
+## 6. Pushing straight to `main`: what you give up
+
+Pushing to `main` with no PR means no second look before code lands. Mitigations in this repo: tests and lint
+must pass first, `invariant-guardian` reviews the diff before the push, CI runs on every push, and nothing here
+deploys on push. Consider a GitHub ruleset on `main` that blocks force-pushes and deletion (it still allows
+direct pushes). The CI workflow had not been run on GitHub when this guide was written; its first run happens on
+the first push, so read it.

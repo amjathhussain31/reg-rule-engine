@@ -3,6 +3,7 @@
 Bank system: regulatory circular in -> grounded obligations -> mapped to policies -> drafted rule (JSON DSL) ->
 backtested -> human-approved -> shadow -> canary -> live, with rollback. Full spec: `docs/MASTER_CONTEXT.md` (100 KB: grep for the section you need, never read it whole).
 Build plan: `docs/BUILD_PLAN.md`. Current phase and next task: @docs/PROGRESS.md
+Claude Code on the web (cloud VM, branch push): read `docs/WEB_GUIDE.md` first.
 
 ## Commands
 - `make test-fast` (~10 s, run after every change) · `make test` (~3 min, before every commit that touches `services/rules`)
@@ -22,6 +23,8 @@ Also: `restricted` data never reaches any model; failover never crosses a data c
 `UNSUPPORTED` rather than approximate; money is `Decimal`/strings, never float.
 
 ## How we work
+- Explain the why before coding each task: what we are building, why, and the alternatives considered. The owner
+  builds alone and wants to understand every step.
 - Plan before coding: use plan mode for anything over ~30 lines; show the plan; wait for approval.
 - Tests first or alongside. A feature is done only when an executed test proves it. Never say something works
   unless a command you ran shows it. Say "not run" for anything unverified (Docker, Temporal server, CI).
@@ -29,6 +32,10 @@ Also: `restricted` data never reaches any model; failover never crosses a data c
 - New technology, library, pattern or semantics not in Master Context section 3: use `/decision` and stop
   for owner approval. Do not add dependencies silently.
 - Small commits, message prefix by area (`dsl:`, `gateway:`, `workflow:`, ...). Never commit secrets or `.env`.
+- Git flow: work on a `claude/` feature branch during a session. At the end of each session, after `/handoff`, and
+  once `make test-fast` and `ruff check .` have passed (or you have told the owner exactly why they cannot), push the
+  branch and then push to `main` (`git push origin HEAD:main`). Fast-forward only: never force-push, never rewrite
+  history on `main`. No PR is used; the owner reviews the commits and CI on GitHub afterwards.
 - After finishing a task run `/handoff` so `docs/PROGRESS.md` stays the single source of truth.
 
 ## Code conventions
