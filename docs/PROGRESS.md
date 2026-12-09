@@ -6,9 +6,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
 - **Phase:** P0 Setup. **Gate review 2026-12-09: NO-GO** (details in Notes, "P0 gate review").
-- **Next task:** close P0, in this order: (1) push the pending changes and read the CI run; tick P0.5 only when it
-  is green; (2) owner: run the P0.4 commands on a machine with Docker, or waive P0.4 explicitly; (3) re-run the
-  P0 gate review.
+- **Next task:** close P0: (1) owner: run the P0.4 commands on a machine with Docker, or waive P0.4 explicitly;
+  (2) re-run the P0 gate review; tag `phase-0-done` only on GO.
 - **Acceptance:** gate = 148 tests pass incl. the 3 workflow tests (met) + stack healthy (P0.4) + CI green (P0.5).
   P1 does not start until the gate is GO or you waive items in writing.
 
@@ -29,8 +28,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   `{"private":true,"visibility":"private"}` (it was public earlier that day; the owner changed it);
   `git ls-remote origin main` -> `0767262...`.
 - [x] P0.2 Local setup: virtualenv, `pip install -e ".[dev]"`, `make test-fast` green (130 passed, 3 skipped).
-  Evidence (2026-12-09, web VM, fresh Python 3.12.3 venv, working tree incl. the `pyproject.toml` fix that is
-  uncommitted until the next push): `pip install -e ".[dev]"` exit 0; `pytest -m "not slow" -q` -> 133 passed
+  Evidence (2026-12-09, web VM, fresh Python 3.12.3 venv, working tree incl. the `pyproject.toml` fix, now on `main`): `pip install -e ".[dev]"` exit 0; `pytest -m "not slow" -q` -> 133 passed
   (130 + the 3 workflow tests that no longer skip). Not tried on the owner's own machine.
 - [x] P0.3 Run the 3 skipped Temporal workflow tests on a machine with internet (Temporal test server download).
   Evidence (2026-12-09, web VM, Python 3.12.3, temporalio 1.38.0):
@@ -39,13 +37,15 @@ Evidence rule: a task is ticked only with the command that proved it.
   that host to the allowlist of the personal environment `reg-rule-engine`.
 - [ ] P0.4 `make up` on a machine with Docker; fix and pin image tags; record versions and licences in docs/LICENSES.md
   **P0.4 deferred: needs a machine with Docker.** Tags pinned and validated statically; commands in Notes below.
-- [ ] P0.5 First CI run on GitHub green; fix the workflow file if needed.
-  First run (2026-12-09, commit `0767262`, run 48351550892) FAILED in all 3 jobs at `pip install -e ".[dev]"`:
-  setuptools "Multiple top-level packages discovered in a flat-layout". Fixed in `pyproject.toml`; actions pinned to
-  SHAs. Reproduced and verified in a clean Python 3.12 venv (all CI steps pass), NOT yet re-run on GitHub: tick
-  only after a green run on `main`.
+- [x] P0.5 First CI run on GitHub green; fix the workflow file if needed.
+  Evidence (2026-12-09): run 48358697363, commit `f4cd514`, push to `main`: all 3 jobs success. `fast`: ruff, schema
+  check, compose lint, `133 passed, 15 deselected`; `differential`: `20 passed in 147.03s`; `supply-chain`:
+  `pip-audit` "No known vulnerabilities found". (`gh api repos/amjathhussain31/reg-rule-engine/actions/runs/48358697363`)
+  The first run (`0767262`, run 48351550892) FAILED at `pip install -e ".[dev]"` (setuptools flat-layout error);
+  fixed in `pyproject.toml`, actions pinned to SHAs.
 - **Gate:** 148 tests pass including the 3 workflow tests; stack healthy; CI green
-  **Gate review 2026-12-09: NO-GO.** Tests: met. Stack: not verifiable here. CI: not met. See Notes.
+  **Gate review 2026-12-09: NO-GO** at review time (tests met, stack not verifiable, CI red). Since then CI is green
+  (run 48358697363). Left for GO: stack healthy (P0.4 on a Docker machine) or an explicit waiver. See Notes.
 
 ### P1 Contracts and data layer (spec 12, 27)
 - [ ] P1.1 `services/contracts`: ids, errors, shared models, protocols (27.1 to 27.6), with fakes
@@ -125,6 +125,7 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Gate:** release candidate tagged; demo rehearsed
 
 ## Done
+- P0.5 (2026-12-09): CI green on `main`, run 48358697363 (evidence on the P0.5 line above).
 - P0.1 (2026-12-09): repo is private and `main` is pushed (evidence on the P0.1 line above).
 - P0.2 (2026-12-09): clean-venv install and tests pass (evidence on the P0.2 line above).
 - P0.3 (2026-12-09): the 3 Temporal workflow tests ran and passed (evidence on the P0.3 line above).
@@ -135,8 +136,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 - Decided 2026-12-08: phase order P0 to P10 stands; no external deadline reorders it.
 - Decided 2026-12-08: one person builds the whole solution in Claude Code; no team roles.
 - Decided 2026-12-08: cloud-only models (ADR 0001, revises D5).
-- Unrun so far: Docker Compose stack (no Docker daemon in the web VM; P0.4 deferred). GitHub CI ran once and failed
-  at install; the fix has not yet been re-run on GitHub.
+- Unrun so far: Docker Compose stack (no Docker daemon in the web VM; P0.4 deferred). GitHub CI is green since run
+  48358697363.
 - Web VM: the Temporal test server needs `temporal.download` on the environment's network allowlist. A fresh VM
   also has no Python packages installed and defaults to Python 3.13 (project targets 3.12); see `docs/WEB_GUIDE.md`.
 
@@ -145,10 +146,10 @@ Evidence rule: a task is ticked only with the command that proved it.
 |---|---|---|
 | 148 tests pass incl. the 3 workflow tests | MET | `PY=<venv>/bin/python make test` -> `148 passed in 216.27s` (web VM, Python 3.12.3, scratch venv, no skips) |
 | Stack healthy | NOT VERIFIABLE here | no Docker daemon; deferred as P0.4 |
-| CI green | NOT MET | run 48351550892 on `0767262` failed; the fix is verified locally only, not yet pushed |
+| CI green | NOT MET at review; MET afterwards | run 48351550892 on `0767262` failed; after the fixes run 48358697363 on `f4cd514` passed all 3 jobs |
 
 Tasks: P0.1 repo existed but was PUBLIC when reviewed; the owner then made it private (now met). P0.2 met. P0.3 met.
-P0.4 deferred. P0.5 not met yet.
+P0.4 deferred. P0.5 not met at review time, met afterwards (green run 48358697363).
 
 Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer could run the tests (their VM lacks
 `temporalio`); ruff passed there.
@@ -216,3 +217,4 @@ The last `inspect` line prints each image's digest; record versions and digests 
 | 2026-12-09 | P0.4 Docker | Deferred: no Docker daemon. Images pinned and verified on Docker Hub; `docker compose config` ok; MinIO blocked. |
 | 2026-12-09 | P0 gate review | NO-GO. `make test` 148 passed in 216.27s; CI red on `0767262` (fix pending push); repo is public; security-reviewer BLOCK (2 High, verified); invariant-guardian PASS. |
 | 2026-12-09 | P0 security fixes | Applied the 4 approved fixes; docs aligned to straight-to-main. 11 bypass commands DENIED through the real permission check (one rule fixed after its first probe failed). P0 gate re-run and the CI run on GitHub pending. |
+| 2026-12-09 | P0.5 CI | Pushed `f4cd514` to `main`; run 48358697363 green (fast, differential, supply-chain). Only P0.4 (stack healthy, needs Docker) is left before the gate can be GO. |
