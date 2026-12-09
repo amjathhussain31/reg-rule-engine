@@ -1,6 +1,7 @@
-# Local development stack (Sprint 1). NOT validated by running in the authoring sandbox (no Docker there):
-# run `make up` and fix anything it reports. Image tags marked UNPINNED must be pinned to reviewed
-# versions/digests before the stack is shared. Dev-only credentials below must never reach staging or prod.
+# Local development stack. NOT yet started anywhere (no Docker daemon in the authoring VM): see docs/PROGRESS.md
+# P0.4 for the commands to run on a machine with Docker. Images are pinned to exact versions; each tag was
+# checked to exist on Docker Hub on 2026-12-09 (Keycloak only via its Docker Hub mirror). Dev-only credentials
+# below must never reach staging or prod.
 name: reg-rule-engine
 
 x-dev-db: &dev-db
@@ -10,9 +11,9 @@ x-dev-db: &dev-db
 
 services:
   postgres:                      # application DB: registry, lineage, audit, pgvector
-    image: pgvector/pgvector:pg16        # UNPINNED minor
+    image: pgvector/pgvector:1.0.0-pg16   # pinned (was :pg16)
     environment: *dev-db
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/compose/initdb:/docker-entrypoint-initdb.d:ro
@@ -23,42 +24,49 @@ services:
       retries: 20
 
   temporal:                      # DEV server only (SQLite). Production uses temporalio/server + its own Postgres.
-    image: temporalio/temporal:latest    # UNPINNED; image and `server start-dev` verified on Docker Hub docs
+    image: temporalio/temporal:1.10.2     # pinned (was :latest)
     command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
-    ports: ["7233:7233", "8233:8233"]    # gRPC frontend, Web UI
+    ports: ["127.0.0.1:7233:7233", "127.0.0.1:8233:8233"]    # gRPC frontend, Web UI
     volumes: [temporaldata:/data]
 
   opa:
-    image: openpolicyagent/opa:latest    # UNPINNED
+    image: openpolicyagent/opa:1.23.1     # pinned (was :latest; newest stable release tag, :latest matched no version tag)
     command: ["run", "--server", "--addr=0.0.0.0:8181", "/policies"]
-    ports: ["8181:8181"]
+    ports: ["127.0.0.1:8181:8181"]
     volumes: ["./policies/opa:/policies:ro"]
 
   keycloak:
-    image: quay.io/keycloak/keycloak:latest   # UNPINNED
+    image: quay.io/keycloak/keycloak:26.8.2   # pinned (was :latest); quay.io unreachable from the VM, 26.8.2 seen on the Hub mirror
     command: ["start-dev"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dev-only-change-me}
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
 
   minio:                         # object store. NOTE: MinIO is AGPL-3.0 (verified); see docs/LICENSES.md
-    image: minio/minio:latest            # UNPINNED
+    # BLOCKED, not pinned: `minio/minio` is not pullable from Docker Hub (checked 2026-12-09), so this would abort
+    # `make up`. It is in profile "objectstore" so the default stack starts without it. Nothing uses it before
+    # P2.3. The replacement (or a verified quay.io tag) needs `/decision`.
+    profiles: ["objectstore"]
+    image: minio/minio:latest            # UNPINNED and probably unpullable
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-devminio}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dev-only-change-me}
-    ports: ["9000:9000", "9001:9001"]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [miniodata:/data]
 
   prometheus:
-    image: prom/prometheus:latest        # UNPINNED
+    image: prom/prometheus:v3.16.0       # pinned (was :latest)
     volumes: ["./deploy/compose/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
 
   grafana:                       # AGPL-3.0 (verified); see docs/LICENSES.md
-    image: grafana/grafana:latest        # UNPINNED
-    ports: ["3000:3000"]
+    image: grafana/grafana:13.4.0        # pinned (was :latest)
+    environment:
+      # No default on purpose: compose refuses to start until you set it (shell or the git-ignored .env).
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env or the shell}
+    ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus]
 
   # ---- application services (profile "app"): `docker compose --profile app up --build`
@@ -68,7 +76,7 @@ services:
     command: ["uvicorn", "services.gateway.serve:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       GATEWAY_CONFIG: /app/policies/models/routes.yaml
-    ports: ["8000:8000"]
+    ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: {condition: service_healthy}
 

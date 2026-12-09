@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 WORKDIR /app
 COPY pyproject.toml ./
 RUN pip install --no-cache-dir "pydantic>=2.7" "duckdb>=1.0" "pyarrow>=15" "pyyaml>=6" "fastapi>=0.110" \

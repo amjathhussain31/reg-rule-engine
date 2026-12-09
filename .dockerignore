@@ -1,0 +1,14 @@
+# Keep secrets and local junk out of the image: the Dockerfile does `COPY . .`.
+**/.env
+**/.env.*
+.git
+.claude
+.venv
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+**/*.pem
+**/*.key
+*.duckdb
+audit-logs
