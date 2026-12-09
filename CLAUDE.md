@@ -32,10 +32,11 @@ Also: `restricted` data never reaches any model; failover never crosses a data c
 - New technology, library, pattern or semantics not in Master Context section 3: use `/decision` and stop
   for owner approval. Do not add dependencies silently.
 - Small commits, message prefix by area (`dsl:`, `gateway:`, `workflow:`, ...). Never commit secrets or `.env`.
-- Git flow: work on a `claude/` feature branch during a session. At the end of each session, after `/handoff`, and
-  once `make test-fast` and `ruff check .` have passed (or you have told the owner exactly why they cannot), push the
-  branch and then push to `main` (`git push origin HEAD:main`). Fast-forward only: never force-push, never rewrite
-  history on `main`. No PR is used; the owner reviews the commits and CI on GitHub afterwards.
+- Git flow: commit on the session's branch (web sessions start on a `claude/` branch). At the end of each session,
+  after `/handoff`, and once `make test-fast` and `ruff check .` have passed (or you have told the owner exactly why
+  they cannot), push straight to `main` with `git push origin HEAD:main`, the only push the permissions allow.
+  Fast-forward only: never force-push, never delete or rewrite `main`. No PR, and the session branch is not pushed.
+  The owner reviews the commits and CI on GitHub afterwards.
 - After finishing a task run `/handoff` so `docs/PROGRESS.md` stays the single source of truth.
 
 ## Code conventions

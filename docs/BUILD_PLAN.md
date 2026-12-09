@@ -40,7 +40,7 @@ authoring; fast tier for applicability, critics and narrative; `deployment_mode:
 | Progress tracker | `docs/PROGRESS.md` | Phases, tasks, gates, "Now", "Waiting on the owner", session log. Loaded with CLAUDE.md |
 | Spec | `docs/MASTER_CONTEXT.md` | Full architecture and specs (searched by section, never loaded whole) |
 | Decisions | `docs/adr/` | One file per decision; 0001 is cloud-only models |
-| Permissions | `.claude/settings.json` | Tests, lint, git read and commit allowed; pushes to `claude/*` and `main` allowed; Docker up, installs, migrations ask; force-push, `rm -rf`, reading `.env` denied |
+| Permissions | `.claude/settings.json` | Tests, lint, git read and commit allowed; the one push `git push origin HEAD:main` allowed, force/delete/`--output` forms denied; Docker up, installs, migrations ask; force-push, `rm -rf`, reading `.env` denied |
 | Hook: file guard | `.claude/hooks/guard-files.sh` | Denies edits to `.env`, keys and generated `schemas/`; asks you before edits to invariant-bearing files |
 | Hook: formatter | `.claude/hooks/format-python.sh` | ruff format and fix on every edited Python file |
 | Hook: stop gate | `.claude/hooks/stop-gate.sh` | If Python changed, runs the fast tests and ruff before Claude may stop; failures send Claude back |
@@ -88,8 +88,8 @@ On Claude Code on the web, read `docs/WEB_GUIDE.md` first: steps 1, 2 and 4 belo
 4. `/verify`. Claude asks `invariant-guardian` (and `security-reviewer` for gateway, auth, tokens, deployment or
    ingestion) to review the diff, and fixes what they find.
 5. Approve file-guard prompts only when the change keeps every invariant.
-6. Claude commits on a `claude/` branch, then pushes the branch and `main` (fast-forward only) once tests and lint
-   pass. There is no PR: you review the commits and the CI run on GitHub afterwards.
+6. Claude commits on the session branch, then pushes `HEAD:main` (fast-forward only) once tests and lint pass. There
+   is no PR and the branch itself is not pushed: you review the commits and the CI run on GitHub afterwards.
 7. `/handoff` updates `docs/PROGRESS.md`. Then `/clear` before the next unrelated task.
 
 At the end of each phase: `/gate-review P<n>`, and tag `phase-<n>-done` only on GO.

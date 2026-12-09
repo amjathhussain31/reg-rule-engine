@@ -8,11 +8,14 @@ claude.ai/code instead. Rules for Claude live in `CLAUDE.md`; this file explains
 - Each session runs in a **cloud VM** that is created fresh, with this repo cloned on a `claude/...` branch.
   When the session ends (or sits idle), the VM is thrown away. **Only what is pushed survives.**
 - Nothing from your own computer is there: no `.venv`, no Docker daemon of yours, no `.env`.
-- Claude commits on the session branch. At the end of a session it pushes that branch and then pushes to `main`
-  (fast-forward only, never force). There is no pull request.
-- The settings in `.claude/settings.json` allow exactly this: pushes to `claude/*` and to `main`. Force-push,
-  `--all`, `--mirror` and `+refspec` pushes stay denied. These are text patterns, not a wall: they stop honest
-  mistakes, not a determined bypass.
+- Claude commits on the session branch (`claude/...`). At the end of a session it pushes straight to `main` with
+  `git push origin HEAD:main` (fast-forward only, never force). The branch itself is not pushed. There is no PR.
+- `.claude/settings.json` allows exactly one push command, `git push origin HEAD:main`; anything else prompts you.
+  Denied outright: force flags in any position, `--delete`/`-d`, `:refspec`, `+refspec`, `--all`, `--mirror`, and
+  `git diff|log|show --output=` (it could overwrite a guarded file). These are text patterns, not a wall: for
+  example `git -C . push ...` only prompts. Tested with `--dry-run` probes through the real permission check.
+  Gotcha: a rule ending in `:*` does not match as written (use `:**`).
+- The real wall is the GitHub ruleset on `main` (no deletion, no force-push) that the owner set up.
 - Hooks (`.claude/hooks/`) and the file guard are written for terminal use. Whether they all fire in a web
   session has not been confirmed. Do not rely on them alone; read the test output yourself.
 
@@ -79,6 +82,6 @@ Never put a secret in the repo, in a chat message, in `.env.example`, or in a co
 
 Pushing to `main` with no PR means no second look before code lands. Mitigations in this repo: tests and lint
 must pass first, `invariant-guardian` reviews the diff before the push, CI runs on every push, and nothing here
-deploys on push. Consider a GitHub ruleset on `main` that blocks force-pushes and deletion (it still allows
-direct pushes). The CI workflow had not been run on GitHub when this guide was written; its first run happens on
-the first push, so read it.
+deploys on push. The owner's GitHub ruleset on `main` blocks deletion and force-pushes (it still allows
+direct pushes; Claude cannot read it to confirm). The CI workflow's first run (2026-12-09) failed at `pip install` and was fixed; after every push, read
+the CI run.
