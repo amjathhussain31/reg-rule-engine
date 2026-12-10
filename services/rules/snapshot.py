@@ -28,7 +28,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import pyarrow as pa
@@ -48,6 +48,7 @@ _MIN_KEY_BYTES = 16
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SEGMENT_RE = re.compile(r"[a-z0-9_-]{1,32}")  # segment names travel into flags and reports: keep them plain
 _MAX_ID_CHARS = 64
+_MAX_META_BYTES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -83,16 +84,30 @@ class SnapshotMeta:
         d["label"] = Label.parse(d["label"])
         d["created_at"] = datetime.fromisoformat(d["created_at"])
         d["expires_at"] = datetime.fromisoformat(d["expires_at"]) if d.get("expires_at") else None
-        return SnapshotMeta(**d)
+        try:
+            return SnapshotMeta(**d)
+        except TypeError as e:  # an unknown or missing key in an edited file
+            raise errors.SchemaFailure(f"snapshot {d.get('id')}: metadata has unexpected or missing keys") from e
 
 
-_NOT_HASHED = ("created_at", "expires_at", "meta_hash", "extra")
+_NOT_HASHED = ("created_at", "meta_hash")  # expires_at and extra carry meaning (retention, free-form data): hashed
 
 
 def meta_hash(d: dict) -> str:
-    """Hash of the metadata that carries meaning (everything but timestamps and free-form extras)."""
+    """Hash of the metadata (everything but the creation time). It catches edits, not a forger who recomputes it."""
     body = {k: v for k, v in d.items() if k not in _NOT_HASHED}
     return "sha256:" + hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _assert_protection_intact(meta: SnapshotMeta) -> None:
+    """Real data must still carry the protection create() gave it, even if meta.json was edited and re-hashed:
+    RESTRICTED, pseudonymised, with every identifier masked. (A stronger pin, outside the file, is a P1.3 item.)"""
+    if meta.synthetic:
+        return
+    expected = {n for n in MASKED_FIELDS if n in meta.fields}
+    if (meta.label < Label.RESTRICTED or meta.masking != "pseudonymised" or set(meta.masked_fields) != expected
+            or not meta.masking_key_id):
+        raise errors.SchemaFailure(f"{meta.id}: metadata of real data lacks its RESTRICTED label or masking")
 
 
 def _arrow_type(f) -> pa.DataType:
@@ -112,6 +127,8 @@ def arrow_schema(names: Sequence[str] | None = None) -> pa.Schema:
 
 def _key(snapshot_id: str) -> str:
     """Accept `snapshot:<name>` or the bare name; the name is a plain identifier, never a path."""
+    if len(snapshot_id) > 2 * _MAX_ID_CHARS:  # before parsing, so an error never echoes a huge untrusted string
+        raise errors.SchemaFailure(f"snapshot ids are at most {_MAX_ID_CHARS} characters")
     try:
         key = ids.parse_id(snapshot_id if ":" in snapshot_id else f"snapshot:{snapshot_id}", "snapshot").key
     except ids.IdError as e:
@@ -142,7 +159,10 @@ def _check_and_normalise(record: dict, names: Sequence[str], row: int) -> dict:
         elif n == "txn.amount":
             if isinstance(v, (float, bool)) or not isinstance(v, (Decimal, str, int)):
                 raise errors.SchemaFailure(f"{where}: must be a Decimal, never a float or a bool")
-            d = Decimal(v)
+            try:
+                d = Decimal(v)
+            except InvalidOperation as e:
+                raise errors.SchemaFailure(f"{where}: not a decimal number") from e
             if not d.is_finite() or abs(d) >= MAX_ABS_AMOUNT or d != d.quantize(Decimal("0.01")):
                 raise errors.SchemaFailure(f"{where}: outside the data contract (2 decimals, bounded)")
             out[n] = d.quantize(Decimal("0.01"))
@@ -290,6 +310,11 @@ class ParquetSnapshotStore:
     def load(self, snapshot_id: str) -> pa.Table:
         """The snapshot as an Arrow table (only the columns it has). Always verified: the columns and their types must
         be exactly what the metadata says, and the row count and content hash must match."""
+        return self.load_verified(snapshot_id)[1]
+
+    def load_verified(self, snapshot_id: str) -> tuple[SnapshotMeta, pa.Table]:
+        """The metadata and the table, from ONE read of the metadata, so what is reported (hash, label, fields) is
+        exactly what the data was verified against."""
         meta = self._meta(snapshot_id)
         table = self._load_unverified(snapshot_id)
         if not table.schema.equals(arrow_schema(meta.fields)):
@@ -298,7 +323,7 @@ class ParquetSnapshotStore:
             raise errors.SchemaFailure(f"snapshot {meta.id}: row count differs from its metadata")
         if content_hash(table) != meta.hash:
             raise errors.SchemaFailure(f"snapshot {meta.id}: content hash does not match its metadata (file changed)")
-        return table
+        return meta, table
 
     def _load_unverified(self, snapshot_id: str) -> pa.Table:
         """For tests and repair tools only: nothing in a service path may skip verification."""
@@ -310,14 +335,17 @@ class ParquetSnapshotStore:
     def load_full(self, snapshot_id: str) -> pa.Table:
         """All DSL columns, the ones the snapshot lacks filled with NULL. A rule that needs a missing field must be
         stopped earlier as UNBACKTESTABLE; this just keeps the SQL table shape fixed."""
-        table = self.load(snapshot_id)
+        return self.load_full_verified(snapshot_id)[1]
+
+    def load_full_verified(self, snapshot_id: str) -> tuple[SnapshotMeta, pa.Table]:
+        meta, table = self.load_verified(snapshot_id)
         arrays = []
         for f in FIELDS.values():
             if f.column in table.schema.names:
                 arrays.append(table.column(f.column))
             else:
                 arrays.append(pa.nulls(table.num_rows, type=_arrow_type(f)))
-        return pa.table(arrays, schema=arrow_schema())
+        return meta, pa.table(arrays, schema=arrow_schema())
 
     def records(self, snapshot_id: str) -> list[dict]:
         """Rows as dicts keyed by DSL field name (every field present; missing ones are None)."""
@@ -337,4 +365,8 @@ class ParquetSnapshotStore:
         path = self._meta_path(_key(snapshot_id))
         if not path.exists():
             raise errors.NotFound(f"snapshot {snapshot_id}")
-        return SnapshotMeta.from_dict(json.loads(path.read_text()))
+        if path.stat().st_size > _MAX_META_BYTES:
+            raise errors.SchemaFailure(f"snapshot {snapshot_id}: metadata file is too large")
+        meta = SnapshotMeta.from_dict(json.loads(path.read_text()))
+        _assert_protection_intact(meta)
+        return meta

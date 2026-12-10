@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pyarrow as pa
@@ -317,3 +317,50 @@ def test_the_guardrail_thresholds_are_part_of_what_pins_the_result(env):
     a, b = svc.run(plain_rule(), "gt"), other.run(plain_rule(), "gt")
     assert svc.engine_version != other.engine_version and a.engine_version != b.engine_version
     assert a.result_hash != b.result_hash
+
+
+def test_backtest_database_cannot_read_files_or_change_its_settings(tmp_path):
+    from services.rules.backtest import _sandboxed_connection
+    secret = tmp_path / "secret.csv"
+    secret.write_text("a\n1\n")
+    con = _sandboxed_connection()
+    try:
+        with pytest.raises(Exception):  # noqa: B017, PT011  (duckdb raises its own error classes)
+            con.execute(f"SELECT * FROM read_csv('{secret}')").fetchall()
+        with pytest.raises(Exception):  # noqa: B017, PT011
+            con.execute("SET memory_limit = '1GB'")  # any setting: the configuration is locked
+        assert con.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        con.close()
+
+
+# ---- found by the invariant-guardian at the P2 gate ---------------------------------------------------------------
+def test_the_cross_check_limit_is_part_of_the_pinned_engine_version(env):
+    store, _ = env
+    default = Backtester(store, clock=lambda: NOW)
+    small = Backtester(store, clock=lambda: NOW, cross_check_max_records=5)
+    assert default.engine_version != small.engine_version
+    # same limit: same version; and the two limits really do give different reports under their own versions
+    assert default.engine_version == Backtester(store, clock=lambda: NOW).engine_version
+    r1 = default.run(plain_rule(), "snapshot:gt")
+    r2 = small.run(plain_rule(), "snapshot:gt")
+    assert r1.result_hash != r2.result_hash and r1.engine_version != r2.engine_version
+    assert "NOT_CROSS_CHECKED" in r2.guardrail_flags and "NOT_CROSS_CHECKED" not in r1.guardrail_flags
+
+
+def test_the_snapshot_metadata_is_read_once_per_run(env, monkeypatch):
+    store, bt = env
+    calls = []
+    original = store._meta
+    monkeypatch.setattr(store, "_meta", lambda sid: (calls.append(sid), original(sid))[1])
+    bt.run(plain_rule(), "snapshot:gt")
+    assert len(calls) == 1  # a swap between two reads can no longer pin a hash that the data did not match
+
+
+def test_expiry_is_still_enforced_with_the_single_read(env):
+    store, _ = env
+    late = Backtester(store, clock=lambda: NOW + timedelta(days=4000))
+    store.create("short", ground_truth_records(), masking_key=KEY, masking_key_id="k",
+                 expires_at=NOW + timedelta(days=1))
+    with pytest.raises(errors.PolicyViolation):
+        late.run(plain_rule(), "snapshot:short")

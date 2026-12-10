@@ -192,3 +192,34 @@ def test_service_diff_does_not_trust_the_registry_to_return_the_pinned_content()
     ref = RuleRef(rule_id="AML-CTR-001", version=3, rule_hash=rule_hash(comp()))
     with pytest.raises(errors.Conflict):
         LocalRuleService(registry=LyingRegistry()).diff(ref, ref)
+
+
+# ---- found by the DSL-semantics review at the P2 gate ----------------------------------------------------------------
+def test_rows_sentence_never_calls_a_dead_rule_the_same_rows():
+    from tests.helpers import fires, rec
+    for old_w, new_w in [("txn.amount >= 50", "txn.amount >= 50 && 1 == 2"), ("true", "false")]:
+        s = semantic_summary(comp(when=old_w, aggregate=None), comp(when=new_w, aggregate=None))
+        assert "same rows" not in s and "MORE rows" not in s, s
+    recs = [rec(1, "2027-03-01T10:00:00", "100.00")]
+    assert fires(make_rule(when="true", aggregate=None), recs) == {"t001": True}
+    assert fires(make_rule(when="false", aggregate=None), recs) == {"t001": False}
+
+
+def test_threshold_direction_is_not_claimed_when_the_condition_also_changed():
+    from tests.helpers import fires, rec
+    old = comp(when="txn.amount > 0", aggregate=agg("100"))
+    new = comp(when="true", aggregate=agg("50"))
+    s = semantic_summary(old, new)
+    assert "MORE alerts" not in s and "FEWER alerts" not in s and "cannot be compared" in s
+    # the real evaluator: the lower threshold gave FEWER alerts here, because the wider condition adds a negative amount
+    recs = [rec(1, "2027-03-01T10:00:00", "100.00"), rec(2, "2027-03-01T10:00:00", "-80.00")]
+    assert fires(make_rule(when="txn.amount > 0", aggregate=agg("100")), recs) == {"t001": True, "t002": False}
+    assert fires(make_rule(when="true", aggregate=agg("50")), recs) == {"t001": False, "t002": False}
+    # added or removed aggregate together with a condition change: also no direction
+    assert "cannot be compared" in semantic_summary(comp(when="txn.amount > 0", aggregate=None), new)
+    assert "cannot be compared" in semantic_summary(old, comp(when="true", aggregate=None))
+
+
+def test_equal_counts_are_possible_so_the_wording_says_so():
+    s = semantic_summary(comp(), comp(aggregate=agg("500000.00")))
+    assert "the same number or MORE alerts" in s

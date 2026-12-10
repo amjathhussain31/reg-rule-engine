@@ -4,6 +4,7 @@ the tests for them, and require that the tests FAIL. A surviving mutation means 
 The mutations are applied to a TEMPORARY COPY of the repository, so the real files are never edited, even if this
 script is killed. Usage: python tools/mutation_check_backtest.py
 """
+# ruff: noqa: E501  (mutation patterns are long source lines)
 from __future__ import annotations
 
 import shutil
@@ -48,7 +49,6 @@ MUTATIONS = [
     (BT, 'assert_backtestable(needed, meta["fields"])', "pass", "missing fields are not detected"),
     (BT, "needed = set(required_fields(compiled)) | (set(required_fields(compiled_cur)) if compiled_cur else set())",
      "needed = set(required_fields(compiled))", "the current rule's fields are not checked"),
-    (BT, "if self.snapshots.is_expired(snapshot_id, self._clock()):", "if False:", "expired snapshots are used"),
     (BT, 'where = "n.fires AND NOT COALESCE(c.fires, FALSE)" if has_current else "n.fires"',
      'where = "n.fires"', "alerts the current rule already raises count as new"),
     (BT, "t.txn_amount DESC NULLS LAST, n.txn_id", "t.txn_amount ASC NULLS LAST, n.txn_id", "samples are the smallest"),
@@ -73,6 +73,19 @@ MUTATIONS = [
     (SNAP, "if stored != meta_hash(d):", "if False:", "an edited meta.json is not detected"),
     (SNAP, "if not table.schema.equals(arrow_schema(meta.fields)):", "if False:", "a changed schema is not detected"),
     (SNAP, "if table.num_rows != meta.records:", "if False:", "a changed row count is not detected"),
+    (SNAP, "if (meta.label < Label.RESTRICTED or meta.masking != \"pseudonymised\"", "if (False or meta.masking != \"pseudonymised\"", "edited real-data metadata may drop the RESTRICTED label"),
+    (SNAP, "or meta.masking != \"pseudonymised\" or set(meta.masked_fields) != expected", "or set(meta.masked_fields) != expected", "edited real-data metadata may drop the masking"),
+    (SNAP, "or set(meta.masked_fields) != expected\n            or not meta.masking_key_id):", "\n            or not meta.masking_key_id):", "edited real-data metadata may unmask identifiers"),
+    (SNAP, "_NOT_HASHED = (\"created_at\", \"meta_hash\")", "_NOT_HASHED = (\"created_at\", \"expires_at\", \"meta_hash\", \"extra\")", "retention and extras are outside the meta hash"),
+    (SNAP, "if path.stat().st_size > _MAX_META_BYTES:", "if False:", "a huge meta.json is read"),
+    (SNAP, "if len(snapshot_id) > 2 * _MAX_ID_CHARS:", "if False:", "an overlong id is parsed and echoed"),
+    (SNAP, "except TypeError as e:  # an unknown or missing key", "except ZeroDivisionError as e:  # an unknown or missing key", "an edited meta.json with a foreign key crashes"),
+    (BT, "\"enable_external_access\": False", "\"enable_external_access\": True", "the backtest database can read files"),
+    (BT, "con.execute(\"SET lock_configuration = true\")", "pass", "the sandbox settings can be changed again"),
+    (BT, "|{c.min_segment_records}|{self.cross_check_max_records}\".encode())", "|{c.min_segment_records}\".encode())", "the cross-check limit is not pinned in the engine version"),
+    (BT, "meta_obj, table = self.snapshots.load_full_verified(snapshot_id)", "meta_obj, table = self.snapshots.load_full_verified(snapshot_id); self.snapshots.meta(snapshot_id)", "the metadata is read twice per run"),
+    (BT, "if meta_obj.expires_at is not None and self._clock() >= meta_obj.expires_at:", "if False:", "expired snapshots are used (single-read path)"),
+    (SNAP, "except InvalidOperation as e:", "except ZeroDivisionError as e:", "a non-numeric amount string crashes outside the error taxonomy"),
 ]
 
 

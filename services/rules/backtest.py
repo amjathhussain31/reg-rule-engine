@@ -55,6 +55,15 @@ _SAMPLE_FIELDS = {"type": "txn.type", "amount": "txn.amount", "currency": "txn.c
                   "country": "txn.country", "segment": "customer.segment"}
 
 
+def _sandboxed_connection():
+    """In-memory DuckDB that cannot read files, reach the network or load extensions, so a future compiler bug
+    cannot become a data leak. The configuration is locked before any rule SQL runs."""
+    con = duckdb.connect(":memory:", config={
+        "enable_external_access": False, "autoinstall_known_extensions": False, "autoload_known_extensions": False})
+    con.execute("SET lock_configuration = true")
+    return con
+
+
 def _rate(fires: int, records: int) -> Decimal:
     if not records:
         return Decimal(0)
@@ -103,7 +112,9 @@ class Backtester:
         """What produced the numbers: engine and library versions, plus the guardrail thresholds that decide the
         flags, so the pinned triple (rule hash, snapshot hash, engine version) reproduces the whole report."""
         c = self.config
-        fingerprint = hashlib.sha256(f"{c.volume_multiple}|{c.segment_skew}|{c.min_segment_records}".encode())
+        # the cross-check limit decides whether NOT_CROSS_CHECKED is in the report, so it is part of what is pinned
+        fingerprint = hashlib.sha256(
+            f"{c.volume_multiple}|{c.segment_skew}|{c.min_segment_records}|{self.cross_check_max_records}".encode())
         return f"{ENGINE_VERSION}/guardrails-{fingerprint.hexdigest()[:8]}"
 
     # ---- by reference (the RuleService.backtest shape) ---------------------------------------------------------
@@ -127,8 +138,10 @@ class Backtester:
         compiled = _compile(rule, "new")
         compiled_cur = _compile(current, "current") if current is not None else None
 
-        meta = self.snapshots.meta(snapshot_id)
-        if self.snapshots.is_expired(snapshot_id, self._clock()):
+        # ONE verified read: the metadata reported below is the metadata the data was checked against
+        meta_obj, table = self.snapshots.load_full_verified(snapshot_id)
+        meta = meta_obj.to_dict()
+        if meta_obj.expires_at is not None and self._clock() >= meta_obj.expires_at:
             raise errors.PolicyViolation(f"snapshot {meta['id']} has expired; recreate it before backtesting")
         needed = set(required_fields(compiled)) | (set(required_fields(compiled_cur)) if compiled_cur else set())
         assert_backtestable(needed, meta["fields"])
@@ -136,10 +149,9 @@ class Backtester:
             if c is not None:
                 assert_no_masked_identifier_tests(c, meta["masked_fields"])
 
-        table = self.snapshots.load_full(snapshot_id)  # verified: columns, types, row count and content hash
         records = table.num_rows  # from the data, never from the metadata
         cross_checked = records <= self.cross_check_max_records
-        with closing(duckdb.connect(":memory:")) as con:
+        with closing(_sandboxed_connection()) as con:
             con.register("src", table)
             con.execute("CREATE TABLE txns AS SELECT * FROM src")
             fires = self._fires(con, compiled, "fires_new", table if cross_checked else None)

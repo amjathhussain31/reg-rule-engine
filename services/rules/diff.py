@@ -53,12 +53,16 @@ def _rows_sentence(a: CompiledRule, b: CompiledRule) -> str | None:
     return "it now looks at a DIFFERENT set of rows: neither contains the other"
 
 
-def _threshold_sentence(a: CompiledRule, b: CompiledRule) -> str | None:
+def _threshold_sentence(a: CompiledRule, b: CompiledRule, rows_changed: bool) -> str | None:
     x, y = a.rule.aggregate, b.rule.aggregate
     va = fmt_decimal(a.agg_value) if a.agg_value is not None else None
     vb = fmt_decimal(b.agg_value) if b.agg_value is not None else None
     if x is None and y is None:
         return None
+    if rows_changed:
+        # `when` also decides which rows are summed (spec 6.5 item 4), so a threshold direction would be a guess
+        return ("the aggregate test changed together with the condition or scope: the alert volume cannot be "
+                "compared automatically")
     if x is None:
         return "an aggregate test was ADDED: the rule now needs the aggregate to hold as well, so it fires less often"
     if y is None:
@@ -74,7 +78,7 @@ def _threshold_sentence(a: CompiledRule, b: CompiledRule) -> str | None:
         else:
             return f"the aggregate threshold changed from {va} to {vb}"
         return (f"the aggregate threshold moved from {va} to {vb}: "
-                f"{'MORE' if more else 'FEWER'} alerts on the same data")
+                f"the same number or {'MORE' if more else 'FEWER'} alerts on the same data")
     if x.op != y.op or a.agg_value != b.agg_value:
         return f"the aggregate test changed from '{x.op} {va}' to '{y.op} {vb}'"
     return None
@@ -90,7 +94,8 @@ def semantic_summary(a: CompiledRule, b: CompiledRule) -> str:
     rows = _rows_sentence(a, b) if any(f.startswith(("when", "scope")) for f in fields) else None
     if rows:
         parts.append(rows[0].upper() + rows[1:])
-    thr = _threshold_sentence(a, b) if any(f.startswith("aggregate") for f in fields) else None
+    rows_changed = any(f.startswith(("when", "scope")) for f in fields)
+    thr = _threshold_sentence(a, b, rows_changed) if any(f.startswith("aggregate") for f in fields) else None
     if thr:
         parts.append(thr[0].upper() + thr[1:])
     if any(f.startswith("effective") for f in fields):

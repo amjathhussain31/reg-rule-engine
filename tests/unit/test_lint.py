@@ -325,3 +325,34 @@ def test_lint_claims_hold_on_generated_data(seed):
             shadowed += 1
             assert fires[a.rule.id] <= fires[b.rule.id], (a.rule.when, b.rule.when)
     assert unreachable > 3 and shadowed > 3, (unreachable, shadowed)  # the check really exercised the claims
+
+
+# ---- found by the DSL-semantics review at the P2 gate ----------------------------------------------------------------
+def test_no_overlap_claim_in_a_gap_no_value_can_fill():
+    x = comp("account.age_days > 5", rid="AML-CTR-002")
+    y = comp("account.age_days < 6")  # age_days is a whole number: nothing is both > 5 and < 6
+    assert OVERLAP not in codes(lint_against(y, [x])) and OVERLAP not in codes(lint_against(x, [y]))
+    z = comp("account.age_days < 7")  # 6 fits
+    assert OVERLAP in codes(lint_against(z, [x]))
+    a = comp("txn.amount > 5", rid="AML-CTR-003")
+    b = comp("txn.amount < 5.01")  # amounts have two decimals: 5.01 is excluded, nothing fits
+    assert OVERLAP not in codes(lint_against(b, [a]))
+    c = comp("txn.amount < 5.02")  # 5.01 fits
+    assert OVERLAP in codes(lint_against(c, [a]))
+
+
+def test_a_live_rule_is_never_inside_a_dead_one():
+    live = comp("txn.amount >= 50")
+    dead = comp("txn.amount >= 50 && 1 == 2", rid="AML-CTR-002")
+    assert SHADOWED not in codes(lint_against(live, [dead]))
+    from services.rules.lint import region_of, region_subset
+    assert region_subset(region_of(live), region_of(dead)) is False
+    assert region_subset(region_of(dead), region_of(live)) is True  # nothing is inside everything
+
+
+def test_duplicate_detection_ignores_formatting_of_the_aggregate():
+    def agg(value, group_by):
+        return {"fn": "count", "over": "24h", "window": "sliding", "group_by": group_by, "op": ">=", "value": value}
+    a = comp("txn.amount > 5", agg=agg(3, ["customer_id", "txn.channel"]))
+    b = comp("txn.amount > 5", rid="AML-CTR-002", agg=agg("3.00", ["txn.channel", "customer_id"]))
+    assert DUPLICATE_RULE in codes(lint_against(a, [b]))

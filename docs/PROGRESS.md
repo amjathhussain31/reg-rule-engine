@@ -8,8 +8,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Phase:** P1 Contracts and data layer. P0 closed 2026-12-10 (gate GO, P0.4 waived until before P8). Tag
   `phase-0-done` approved by the owner and created LOCALLY at `9f48ff5`; it is not pushed (the permissions allow only
   `git push origin HEAD:main`): run `git push origin phase-0-done` yourself.
-- **Next task:** the P2 gate review (`/gate-review P2`). Then P1.3 (Postgres Registry). P1.2 and P2.1 to P2.5 are
-  built; the P2 gate evidence is not yet collected.
+- **Next task:** the owner confirms the P2 gate (see "P2 gate review" in Notes) and the tag `phase-2-done`; then P1.3
+  (Postgres Registry). P1.2 and P2.1 to P2.5 are built; the gate-review fixes are committed after "push".
 - **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
   contract tests pass for fakes and real. P1.1 supplies the fake side of the contract tests.
 
@@ -102,8 +102,8 @@ Evidence rule: a task is ticked only with the command that proved it.
   Evidence (2026-12-10): `tests/unit/test_backtest.py` in `make test` (490 passed); `make fuzz SEED=11` -> DISAGREEMENTS: 0.
 - [x] P2.5 Guardrail flags and `UNBACKTESTABLE` from `required_fields`
   Evidence (2026-12-10): `tests/unit/test_guardrails.py` in `make test` (490 passed); mutation check 42/42.
-  Guardian review of P2.3 to P2.5: BLOCK, all findings fixed with tests; fixes NOT re-reviewed. P2.1 and P2.2 are
-  still open, so the P2 gate is not met.
+  Guardian review of P2.3 to P2.5: BLOCK, all findings fixed with tests; re-review requested at the P2 gate (see the
+  P2 gate review notes).
 - **Gate:** hash-identical reruns; known ground truth on seeded data; fuzz still zero disagreements
 
 ### P3 Model layer, cloud-only (spec 9, ADR 0001) - needs the provider choice
@@ -353,6 +353,46 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
 - `meta.json` carries a `meta_hash` that detects edits, not a forger who recomputes it; `load()` re-verifies schema,
   row count and content hash every time. Not done: `backtest.refused` audit action (action list is fixed), per-segment delta.
 
+### P2 gate review (2026-12-10): GO recommended (owner to confirm)
+| Gate item | Result | Evidence |
+|---|---|---|
+| Hash-identical reruns | MET | `python tools/p2_gate_evidence.py`: the same backtest run twice on one store and once on a store rebuilt from scratch gives snapshot hash `sha256:e683e5db8e971bf34321780f3ca46a6d64b31f87afe8787ff1d3b62ddb11c9e1`, result hash `sha256:eb7ba29684ffda2fad95cba7c5458525205a2e6930e843e93b3bb4b1b3f5172e`, engine `dsl1.0/duckdb-2.0.1/pyarrow-26.0.1/guardrails-eace676f` every time (the engine fingerprint now includes the cross-check limit, so the result hash differs from the first run of this script); `verify_result_hash` true for all |
+| Known ground truth on seeded data | MET | same script, 5,000 seeded records: window rule 485 fires = independent brute-force oracle 485; flat rule 777 = 777, delta vs the current rule 149 = 149; unit tests on hand-built data in `test_backtest.py` |
+| Fuzz still zero disagreements | MET | `make fuzz SEED=41`, `42`, `51` -> DISAGREEMENTS: 0 (and 11, 21, 31 earlier); no file under `services/rules/dsl` or `tests/differential` changed in P2 (`git diff d83de55...HEAD --stat` on those paths is empty); the dsl-semantics agent also ran `tools/fuzz_run.py 48213 300 6000` -> 0 |
+| Full suite | MET | `DATABASE_URL=... REGENGINE_REQUIRE_DB=1 make test` -> `570 passed in 221.69s` (no skips; includes `tests/db`); mutation checks: backtest/snapshot/guardrails 54/54, lint 20/20, diff 18/18; `make fuzz SEED=61` -> 0 |
+Reviews of `d83de55...HEAD`:
+- `security-reviewer`: PASS, no Critical or High. It could not run code (no dependencies in its VM): all findings are from
+  reading. Fixed now, with tests and mutations: M2 (real-data metadata must still say RESTRICTED + pseudonymised +
+  all identifiers masked, checked on every load), M3 (`expires_at` and `extra` are inside `meta_hash`), M4 (the backtest
+  DuckDB cannot read files, reach the network or load extensions; configuration locked), L4 (foreign key or a huge
+  `meta.json` is a SchemaFailure), L7 (an overlong id is refused before parsing, not echoed).
+  Still open: **M1** the Python cross-check is quadratic per group (one group of 50,000 rows could run for a very long
+  time; no DuckDB memory limit or activity timeout): needs a sliding window in `evaluate.py` (a DSL change: `/dsl-change`
+  and owner approval) or a work-based cross-check limit, and an activity timeout in P6; **M2 remainder**: a forger can still
+  set `synthetic: true` and re-hash `meta.json`: pin id -> (hash, label, synthetic) in the registry (P1.3) or HMAC the file;
+  Low: L1 Parquet size/decompression cap, L2 metadata read twice (use the pair returned by one read), L3 symlinks followed,
+  L5 `scope` lists unbounded in the schema (needs a `schema.py` limit), L6 error text echoes rule content to the P5.5
+  repair loop, L8 CI image and dependencies not digest-pinned.
+- `dsl-semantics`: two confirmed bugs, both in my diff and lint code, no evaluator bug. Fixed with tests that run the
+  real evaluator: B1 a dead new rule was described as "the same rows"; B2 "MORE or FEWER alerts" was claimed although `when`
+  or scope also changed (wording is now "the same number or MORE/FEWER"). Also fixed: OVERLAP was claimed in a gap no value
+  can fill (`age_days > 5` and `< 6`; amounts have two decimals), and DUPLICATE_RULE missed duplicates written differently
+  (now uses the canonical form). Still open (incomplete, not unsound): `count < 1` and `is_null(channel)` with a channels
+  scope are not reported as unreachable.
+- `invariant-guardian`: BLOCK with ONE must-fix, now fixed (not re-reviewed): the pinned triple (rule hash, snapshot hash,
+  engine version) did not fix the result, because `cross_check_max_records` decides whether `NOT_CROSS_CHECKED` is in the
+  hashed report but was not in `engine_version`; two workers with different limits could store two different reports
+  under one triple. Fixed: the limit is in the engine fingerprint; test + mutation. Also fixed from its should-fix list:
+  `expires_at` inside `meta_hash` (shared with the security review), metadata now read ONCE per run (`load_verified`
+  returns the meta the data was verified against), a non-numeric amount string is a SchemaFailure, and the diff-summary
+  bugs (shared with the dsl-semantics review). Still open (guardian items 4 and 7): the forged `synthetic: true` +
+  re-hashed meta (needs the P1.3 pin or an HMAC, **a blocker before real data reaches P6**); the CI `database` job has
+  never run on GitHub and the P1.2 DB tests were reviewed by reading only. It verified by reading that each earlier
+  P1.2 fix is in place with a named test.
+- **Verdict:** every gate item is MET and no review is left with an unfixed must-fix. GO is recommended, with the
+  caveat that the last fixes (the guardian's must-fix, the single read, the sandboxed DuckDB, the metadata checks) have
+  tests and mutations but no second review. Not tagged: the owner decides on `phase-2-done`.
+
 ### P0 gate re-review (2026-12-10): GO (with waiver)
 | Gate item | Result | Evidence |
 |---|---|---|
@@ -402,6 +442,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-10 | P2 gate review | evidence met (hash-identical reruns, oracle ground truth 485/485 and 777/777, fuzz 0 on 3 more seeds, `make test` 566 passed with DB); security PASS (5 fixes), dsl-semantics 2 bugs fixed; guardian BLOCK (1 must-fix) fixed; no second review. `make test` 570 passed with DB. |
 | 2026-12-10 | P2.2 diff and conflicts | `test_diff.py` 14 passed; `make test-fast` 481 passed; ruff clean; fuzz seed 31: 0 disagreements; diff mutations 17/17 caught. Not pushed. |
 | 2026-12-10 | P2.1 linter | `test_lint.py` 45 passed; `make test-fast` 467 passed; ruff clean; fuzz seed 21: 0 disagreements; lint mutations 17/17 caught. Not pushed. |
 | 2026-12-10 | P1.2, P2.3 to P2.5 | `make test` 490 passed (DB on); schema mutations 39/39, backtest mutations 42/42; fuzz seed 11: 0 disagreements; ruff, schemas, compose lint ok. CI not run. Committed, not pushed. |

@@ -307,3 +307,81 @@ def test_temporary_and_half_written_directories_are_never_snapshots(store, tmp_p
 def test_a_short_masking_key_is_refused_even_with_variety(store):
     with pytest.raises(ValueError):
         store.create("short", sample(), masking_key=b"abcdefghij", masking_key_id="k")  # 10 distinct bytes, too short
+
+
+# ---- hardening found by the security review at the P2 gate -----------------------------------------------------------
+def _rewrite_meta(store, name, **changes):
+    """Edit meta.json the way a forger would: change fields, then recompute the meta hash."""
+    path = store.root / name / "meta.json"
+    d = json.loads(path.read_text())
+    d.pop("meta_hash")
+    d.update(changes)
+    d["meta_hash"] = meta_hash({k: v for k, v in d.items()})
+    path.write_text(json.dumps(d))
+
+
+@pytest.mark.parametrize("changes", [
+    {"synthetic": True, "label": "PUBLIC", "masking": "none", "masked_fields": []},  # not even "synthetic": see below
+    {"label": "INTERNAL"},
+    {"masking": "none", "masked_fields": []},
+    {"masking": "none"},
+    {"masked_fields": ["txn.id"]},
+    {"masking_key_id": None},
+])
+def test_real_data_loses_its_protection_only_with_a_forged_synthetic_flag(store, changes):
+    store.create("real", sample(20), masking_key=KEY, masking_key_id="k")
+    _rewrite_meta(store, "real", **changes)
+    if changes.get("synthetic"):
+        # a re-hashed forgery of the synthetic flag itself cannot be told from a real synthetic snapshot by the
+        # file alone: that is the open P1.3 item (pin id -> (hash, label, synthetic) outside the file)
+        store.meta("snapshot:real")
+    else:
+        with pytest.raises(errors.SchemaFailure):
+            store.meta("snapshot:real")
+        with pytest.raises(errors.SchemaFailure):
+            store.load("snapshot:real")
+
+
+def test_expiry_and_extras_are_covered_by_the_meta_hash(store):
+    store.create("e", sample(20), masking_key=KEY, masking_key_id="k", expires_at=NOW + timedelta(days=1))
+    path = store.root / "e" / "meta.json"
+    d = json.loads(path.read_text())
+    d["expires_at"] = None  # extend retention forever without recomputing anything
+    path.write_text(json.dumps(d))
+    with pytest.raises(errors.SchemaFailure):
+        store.meta("snapshot:e")
+    d = json.loads(path.read_text())
+    d["expires_at"] = (NOW + timedelta(days=1)).isoformat()
+    d["extra"] = {"note": "x"}
+    path.write_text(json.dumps(d))
+    with pytest.raises(errors.SchemaFailure):
+        store.meta("snapshot:e")
+
+
+def test_meta_with_unknown_keys_or_huge_size_is_a_schema_failure_not_a_crash(store):
+    store.create("k", sample(20), masking_key=KEY, masking_key_id="k")
+    path = store.root / "k" / "meta.json"
+    d = json.loads(path.read_text())
+    d.pop("meta_hash")
+    d["surprise"] = 1
+    d["meta_hash"] = meta_hash(d)
+    path.write_text(json.dumps(d))
+    with pytest.raises(errors.SchemaFailure):
+        store.meta("snapshot:k")
+    path.write_text(" " * 1_100_000)
+    with pytest.raises(errors.SchemaFailure):
+        store.meta("snapshot:k")
+
+
+def test_an_overlong_id_is_refused_without_being_echoed(store):
+    with pytest.raises(errors.SchemaFailure) as e:
+        store.meta("snapshot:" + "!" * 5000)  # invalid characters: the parser would echo them
+    assert "!!!!" not in str(e.value) and len(str(e.value)) < 200
+
+
+def test_a_non_numeric_amount_string_is_a_schema_failure(store):
+    rows = sample(5)
+    rows[2] = {**rows[2], "txn.amount": "not-a-number"}
+    with pytest.raises(errors.SchemaFailure) as e:
+        store.create("bad", rows, masking_key=KEY, masking_key_id="k")
+    assert "not-a-number" not in str(e.value)

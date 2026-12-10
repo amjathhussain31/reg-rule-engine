@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 from services.contracts.models import Diagnostic
 
 from .dsl import ast as A
+from .dsl.canonical import canonical_dict
 from .dsl.schema import CompiledRule
 
 LONG_WINDOW_DAYS = 30  # [A] windows from this length up are flagged; the schema already caps windows at 90 days
@@ -235,12 +236,27 @@ def region_of(c: CompiledRule) -> Region:
     return region
 
 
+_SCALE = {"account.age_days": 0, "txn.amount": 2}  # digits after the point the data contract allows (spec 5.1, 6.7)
+
+
+def _no_representable_value(name: str, d: Dom) -> bool:
+    """True when the interval holds no value the field can take (e.g. age_days > 5 and age_days < 6)."""
+    scale = _SCALE.get(name)
+    if scale is None or d.lo is None or d.hi is None or d.eq is not None:
+        return False
+    step = Decimal(1).scaleb(-scale)
+    first = (d.lo / step).to_integral_value(rounding=ROUND_CEILING) * step
+    if first == d.lo and not d.lo_inc:
+        first += step
+    return first > d.hi or (first == d.hi and not d.hi_inc)
+
+
 def intersect(a: Region, b: Region) -> Region:
     out = Region(exact=a.exact and b.exact)
     for name in {*a.doms, *b.doms}:
         da, db = a.doms.get(name), b.doms.get(name)
         out.doms[name] = da.copy() if db is None else db.copy() if da is None else da.merge(db)
-        if out.doms[name].empty() and out.dead is None:
+        if (out.doms[name].empty() or _no_representable_value(name, out.doms[name])) and out.dead is None:
             out.dead = f"no value of {name} satisfies both"
     return out
 
@@ -251,6 +267,8 @@ def region_subset(a: Region, b: Region) -> bool:
         return False
     if a.dead:
         return True
+    if b.dead:  # a rule that can fire is never inside one that cannot
+        return False
     for name, db in b.doms.items():
         da = a.doms.get(name)
         if da is None or not da.subset_of(db):
@@ -307,15 +325,10 @@ def lint_rule(c: CompiledRule) -> list[Diagnostic]:
 def _same_condition(a: CompiledRule, b: CompiledRule) -> bool:
     """Identical scope, `when`, aggregate and queue (status, version, rationale, provenance and period aside)."""
     def key(c: CompiledRule) -> str:
-        d = c.rule.model_dump(mode="json", by_alias=True)
+        d = canonical_dict(c)  # normalised: sorted scope and group_by, canonical when and threshold text
         for k in ("id", "version", "status", "rationale", "provenance", "effective", "action"):
             d.pop(k, None)
         d["queue"] = c.rule.action.queue
-        d["when"] = A.to_canonical(c.when_ast)
-        sc = d["scope"]
-        for k in ("segments", "channels"):
-            if sc.get(k):
-                sc[k] = sorted(set(sc[k]))
         return json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     return key(a) == key(b)
 

@@ -36,6 +36,7 @@ MUTATIONS = [
     (D, "if t.provenance.obligation == me.provenance.obligation and not _same_text(c, o):", "if not _same_text(c, o):", "different obligations are reported as the same"),
     (SV, "if rule_hash(compiled) != ref.rule_hash:", "if False:", "a ref with the wrong hash is diffed"),
     (SV, "conflicts=find_conflicts(cb, self._existing)", "conflicts=[]", "diff reports no conflicts"),
+    (D, "    if rows_changed:\n        # `when` also decides", "    if False:\n        # `when` also decides", "a threshold direction is claimed although the condition changed too"),
 ]
 
 def run_tests(cwd: Path) -> int:

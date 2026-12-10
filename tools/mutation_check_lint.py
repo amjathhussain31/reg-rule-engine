@@ -46,6 +46,9 @@ MUTATIONS = [
     (L, 'if agg.op == "<" and c.agg_value == 0:', "if False:", "count < 0 is not flagged"),
     (L, "left, right, op = right, left, _flip(op)", "left, right, op = right, left, op", "a literal on the left is not flipped"),
     (L, "or theirs.status in _INACTIVE", "", "retired rules are compared"),
+    (L, "    if b.dead:  # a rule that can fire is never inside one that cannot\n        return False\n", "", "a live rule is reported inside a dead one"),
+    (L, "if (out.doms[name].empty() or _no_representable_value(name, out.doms[name])) and out.dead is None:", "if out.doms[name].empty() and out.dead is None:", "an overlap is claimed in a gap no value can fill"),
+    (L, "d = canonical_dict(c)  # normalised", "d = c.rule.model_dump(mode='json', by_alias=True)  # normalised", "duplicates are missed when only the formatting differs"),
 ]
 
 def run_tests(cwd: Path) -> int:
