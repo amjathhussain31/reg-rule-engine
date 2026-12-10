@@ -18,9 +18,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 M1, M2, M3 = "0001_core_lineage.py", "0002_labels_audit_downstream.py", "0003_immutability_triggers.py"
+M4 = "0004_snapshot_pin.py"
 
 # (migration file, old text, new text, what the weakening does)
 MUTATIONS = [
+    (M4, "CHECK (synthetic OR label = 'RESTRICTED')", "CHECK (true)", "real data may be pinned below RESTRICTED"),
+    (M4, "BEFORE UPDATE OR DELETE ON snapshot_pin", "BEFORE DELETE ON snapshot_pin", "a pin may be changed"),
+    (M4, "BEFORE UPDATE OR DELETE ON snapshot_pin", "BEFORE UPDATE ON snapshot_pin", "a pin may be deleted"),
+    (M4, "BEFORE TRUNCATE ON snapshot_pin", "BEFORE UPDATE ON snapshot_pin", "a pin may be truncated"),
     (M3, '"rule_version", ', "", "rule_version loses its append-only trigger"),
     (M3, '"approval", ', "", "approval loses its append-only trigger"),
     (M3, '"approval_event", ', "", "approval_event loses its append-only trigger"),

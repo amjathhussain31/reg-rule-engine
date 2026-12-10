@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import (
     AfterValidator,
+    AwareDatetime,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -267,6 +268,18 @@ class CaseInfo(_Strict):
     id: str = Field(min_length=1)
     requested_by: str = Field(min_length=1)
     author: str = Field(min_length=1)
+
+
+class SnapshotPin(_Strict):
+    """What the registry remembers about a backtest snapshot, OUTSIDE the snapshot's own files: its content hash, its
+    label and whether it is synthetic. A backtester refuses a snapshot whose `meta.json` disagrees, so someone who edits
+    and re-hashes `meta.json` cannot turn real data into "synthetic" or lower its label. Immutable once stored."""
+
+    snapshot_id: SnapshotId
+    snapshot_hash: Hash
+    label: LabelName
+    synthetic: bool
+    expires_at: AwareDatetime | None = None  # retention is pinned too: a forged file cannot extend it
 
 
 class RuleGateInfo(_Strict):

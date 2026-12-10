@@ -17,6 +17,30 @@ Entry format:
 
 ---
 
+## P1.3 (part 2) Snapshot pin in the registry (2026-12-10)
+**What and why.** A backtest snapshot is a folder of files with its own `meta.json` that says "synthetic or real" and
+which label it has. Someone who can write to that folder could edit the file, recompute its checksum, and turn real
+bank data into "synthetic, PUBLIC". The owner decided (no HMAC) that the *registry* remembers, per snapshot id, its
+content hash, label and synthetic flag, and the backtester refuses a snapshot whose own file disagrees. This protects
+the rule that real data stays RESTRICTED and never reaches a model, and invariant 5 (a result is tied to exact data).
+**Alternatives.** (a) Sign `meta.json` with a secret key (HMAC): one more secret to guard and rotate, and the owner
+ruled it out. (b) Trust the file and rely on folder permissions: not enough, the point is that the file can be edited.
+(c) A row in Postgres that can never change (chosen): no new secret, the same append-only triggers as the rest.
+**Plan.** New `SnapshotPin` model; `put_snapshot_pin` / `get_snapshot_pin` on the Registry protocol, the fake and
+Postgres (table `snapshot_pin`, migration 0004, append-only, real data must be RESTRICTED); the backtester compares the
+pin with the metadata it just verified. Without a registry it refuses to run (only a test can opt in, and then only synthetic data runs). Also: every field of `meta.json`
+is type-checked and any malformed file is a `SchemaFailure`.
+**What happened.** Built with tests (`tests/unit/test_snapshot_pin.py`, the pin cases of the shared registry suite) and
+mutations. A forged file (flag flipped, checksum recomputed) is refused by the pin. Two protections turned out to cover
+each other (the type check and the strict `is True` guard on `synthetic`), so removing either alone is invisible to a
+test; the combined behaviour is tested.
+**Teach-back.**
+1. Why does the backtester refuse unpinned snapshots instead of allowing them when `synthetic` is true? Because the
+   `synthetic` claim comes from the same file a forger controls; only a record kept outside that file can vouch for it.
+2. Why is the pin itself append-only? If a pin could be rewritten, a forger who reaches the database could simply
+   rewrite the pin to match the forged file; append-only plus the table-owner privilege separation (still to do,
+   P1.2 item 2) is what makes the pin worth trusting.
+
 ## P1.3 Postgres Registry, core (2026-12-10)
 **What and why.** The `Registry` is the place where every artefact of a case is stored: circulars, clauses,
 obligations, mappings, rule versions, backtest results, approval packs, approvals and deployments. Until now only an

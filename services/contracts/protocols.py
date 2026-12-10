@@ -28,6 +28,7 @@ from .models import (
     Receipt,
     RuleDiff,
     RuleRef,
+    SnapshotPin,
     ValidationReport,
 )
 
@@ -70,6 +71,14 @@ class Registry(Protocol):
         `status` and by the alert `queue` written in the stored content (the first stored copy; the hash ignores
         status). Read the content with `get_rule_version`. Used by the overlap, shadowing and conflict checks."""
         ...
+
+    def put_snapshot_pin(self, pin: SnapshotPin) -> str:
+        """Records (snapshot hash, label, synthetic) for a snapshot id and returns the id. Same content is idempotent;
+        anything different for a known id raises Conflict (a snapshot is immutable, so is its pin). The label of a real
+        (non-synthetic) snapshot must be RESTRICTED (spec 5.1)."""
+        ...
+
+    def get_snapshot_pin(self, snapshot_id: str) -> SnapshotPin: ...
 
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str: ...
     def get_impact_report(self, impact_id: str) -> ImpactReport: ...

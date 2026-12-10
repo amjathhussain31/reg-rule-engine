@@ -128,7 +128,29 @@ Evidence rule: a task is ticked only with the command that proved it.
   status), so `LocalRuleService` takes the existing rules from the caller for its overlap, shadowing and conflict
   checks. Add `list_rules(...)` to the protocol, the fake, the ICD-1 suite and the Postgres Registry, then let the
   service read them itself.
-  **Snapshot pin (owner decision 2026-12-10, no HMAC):** the Registry stores, per snapshot id, (snapshot hash, label,
+  **Snapshot pin BUILT (2026-12-10, autonomous mode):** `SnapshotPin` model, `put_snapshot_pin`/`get_snapshot_pin` on the
+  protocol, fake, suite and Postgres (migration 0004 `snapshot_pin`, append-only, real data must be RESTRICTED); the
+  backtester refuses an unpinned snapshot, or one whose metadata disagrees on hash, label or synthetic flag, and
+  without a registry it refuses to run at all (security review M1; only tests may opt in with
+  `allow_unpinned_synthetic`, and then only synthetic data runs). L1 to L5 fixed too (folder/id mismatch, deep
+  nesting, naive timestamps, full hash pattern). **P6 blocker (review M2):** make snapshot creation and pinning ONE step
+  owned by one trusted component, restrict who can call `put_snapshot_pin` (runtime role, P1.2 item 2), and record who
+  pinned and an audit event. Guardian S1 (test: same content, other label, equal numbers, different result
+  hashes), S2 (`SnapshotMeta.from_dict` type-checks every field, `is True` guard), S3 (malformed `meta.json` is a
+  `SchemaFailure`) and N1 (DuckDB error types asserted) are done, with mutations (backtest tool 69/69). N2 (the 8-hex
+  engine fingerprint is not an identity) stays open. Not done: an `impact_report` UNIQUE index on the pin, a P6
+  snapshot-registration step that calls `put_snapshot_pin` when a snapshot is created.
+  The pin also holds `expires_at` (a forged file cannot extend retention) and `get_snapshot_pin` refuses NUL ids the same
+  way in both registries. Guardian review of this step: no must-fix after the fixes; recorded for the owner: (1) six
+  Postgres mutations were REMOVED from `tools/mutation_check_pg_registry.py` because they survive (obligation
+  redefinition, clause takeover, deployment on a reject, a later reject overriding an approval, impact for an unknown
+  rule, the DataError mapping); each is covered by a second guard (PK, FK, the deployment trigger, `assert_storable`)
+  that gives the same error type; this is reasoned, not proven; the two approval cases rest on the trigger, whose errors
+  are mapped by message text (open item (b) above). (2) A pin is immutable, so a label raised later on a synthetic
+  snapshot would make its backtests be refused for good: decide an append-only "raise" row before P6. (3) The pin must
+  be taken from the metadata `create()` returned (trust on first use otherwise; `tools/p2_gate_evidence.py` and the
+  test stand-in re-read the file, marked evidence/test only): P6 task with review M2.
+  *(Original decision text:)* **Snapshot pin (owner decision 2026-12-10, no HMAC):** the Registry stores, per snapshot id, (snapshot hash, label,
   synthetic flag) in Postgres. The backtester refuses a snapshot whose `meta.json` does not match the pin (a forger who
   re-hashes `meta.json` can no longer turn real data into "synthetic"). A blocker before real data reaches P6.
   Guardian re-review (2026-12-10, PASS) should-fix items to fold in: (S1) `result_hash` covers the triple PLUS snapshot id

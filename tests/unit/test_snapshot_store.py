@@ -369,7 +369,7 @@ def test_meta_with_unknown_keys_or_huge_size_is_a_schema_failure_not_a_crash(sto
     with pytest.raises(errors.SchemaFailure):
         store.meta("snapshot:k")
     path.write_text(" " * 1_100_000)
-    with pytest.raises(errors.SchemaFailure):
+    with pytest.raises(errors.SchemaFailure, match="too large"):
         store.meta("snapshot:k")
 
 

@@ -99,9 +99,13 @@ def _compile(rule: dict, what: str) -> CompiledRule:
 class Backtester:
     def __init__(self, snapshots: ParquetSnapshotStore, *, registry=None, config: GuardrailConfig | None = None,
                  audit=None, clock: Callable[[], datetime] | None = None,
+                 allow_unpinned_synthetic: bool = False,
                  cross_check_max_records: int = 50_000, cross_check_max_work: int = 10_000_000) -> None:
         self.snapshots = snapshots
         self.registry = registry
+        # TESTS ONLY: production wiring never sets this. Without a registry nothing outside meta.json vouches for the
+        # `synthetic` claim, so by default a run without a registry is refused; with this flag synthetic data may run.
+        self.allow_unpinned_synthetic = allow_unpinned_synthetic
         self.config = config or GuardrailConfig()
         self.audit = audit
         self.cross_check_max_records = cross_check_max_records
@@ -136,6 +140,25 @@ class Backtester:
             raise errors.Conflict(f"rule content does not match the pinned hash {ref.rule_hash}")
         return rule
 
+    def _check_pin(self, meta) -> None:
+        """The registry, not the snapshot's own meta.json, says what the snapshot is (owner decision 2026-12-10). With a
+        registry the snapshot must be pinned and meta.json must agree on hash, label and synthetic flag. Without one
+        is refused unless a test opts in with `allow_unpinned_synthetic` (and then only synthetic data runs)."""
+        if self.registry is None:
+            if not (self.allow_unpinned_synthetic and meta.synthetic):
+                raise errors.PolicyViolation(
+                    f"snapshot {meta.id}: a backtest needs a registry that holds the snapshot's pin")
+            return
+        try:
+            pin = self.registry.get_snapshot_pin(meta.id)
+        except errors.NotFound:
+            raise errors.PolicyViolation(f"snapshot {meta.id} has no pin in the registry; pin it first") from None
+        if ((pin.snapshot_hash, pin.label, pin.synthetic, pin.expires_at)
+                != (meta.hash, meta.label, meta.synthetic, meta.expires_at)):
+            raise errors.PolicyViolation(
+                f"snapshot {meta.id}: its metadata disagrees with the registry pin "
+                "(hash, label, synthetic flag or expiry)")
+
     # ---- the run ---------------------------------------------------------------------------------------------
     def run(self, rule: dict, snapshot_id: str, *, current: dict | None = None,
             case_id: str | None = None) -> ImpactReport:
@@ -144,6 +167,7 @@ class Backtester:
 
         # ONE verified read: the metadata reported below is the metadata the data was checked against
         meta_obj, table = self.snapshots.load_full_verified(snapshot_id)
+        self._check_pin(meta_obj)
         meta = meta_obj.to_dict()
         if meta_obj.expires_at is not None and self._clock() >= meta_obj.expires_at:
             raise errors.PolicyViolation(f"snapshot {meta['id']} has expired; recreate it before backtesting")

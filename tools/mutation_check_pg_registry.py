@@ -19,7 +19,11 @@ PG = "services/registry/postgres.py"
 TESTS = ["tests/contracts", "tests/db/test_pg_registry.py"]
 
 # (old text, new text, what the weakening does)
-# Not listed on purpose: removing the `twin` check gives the same Conflict, because rule_version.rule_hash is UNIQUE.
+# Not listed on purpose (equivalent mutants: a second guard gives the same error type; reasoned, not each proven):
+#   `twin` check (rule_version.rule_hash is UNIQUE); obligation redefinition (the insert path compares again);
+#   clause takeover (clause primary key); deployment on a reject and a later reject (the deployment trigger raises the same
+#   ApprovalInvalid); impact for an unknown rule (foreign key gives NotFound); the DataError mapping (assert_storable
+#   already refuses what the database would, so it is a last line of defence with no input that reaches it).
 MUTATIONS = [
     ('set_json_loads(_loads, conn)', 'pass', "jsonb numbers come back as float"),
     ('if actual != stored_hash:', 'if False:', "a rule changed behind the registry's back is served"),
@@ -32,9 +36,7 @@ MUTATIONS = [
     ('check_grounding(ob, clause)', 'pass', "ungrounded obligations are stored"),
     ('assert_plain_json(ob.condition, "obligation condition")', 'pass', "floats are accepted in an obligation condition"),
     ('assert_plain_json(ob.extraction, "obligation extraction")', 'pass', "floats are accepted in an obligation extraction"),
-    ('if known is not None and known.model_copy(update={"label": ob.label}) != ob:', 'if False:', "an obligation can be redefined"),
     ('if stored.model_copy(update={"label": circular.label}) != circular:', 'if False:', "a circular can be redefined"),
-    ('if taken is not None:', 'if False:', "a clause can be taken over by a second circular"),
     ('if c.id in seen or c.id.startswith("clause:"):', 'if False:', "duplicate clause ids are accepted"),
     ('if existing is not None and existing != mapping:', 'if False:', "a mapping can be redefined"),
     ('if ImpactReport.model_validate(row[0]) != report:', 'if False:', "an impact report can be replaced under one id"),
@@ -45,13 +47,10 @@ MUTATIONS = [
     ('if decision.rule_hash != ref.rule_hash:', 'if False:', "a decision on another hash is recorded"),
     ('identity(decision.approver) == identity(author)', 'False', "the author can approve their own rule"),
     ('cur.execute("INSERT INTO approval_event (approval_id) VALUES (%s)", (aid,))', 'pass', "re-recording a decision does not move it to the front"),
-    ('if a_decision != "approve":', 'if False:', "a deployment can rest on a reject"),
     ('if receipt.rule_hash != a_hash:', 'if False:', "a receipt for another hash is accepted"),
     ('if receipt.status not in ("PUBLISHED", "ACTIVE"):', 'if False:', "a FAILED receipt counts as a deployment"),
-    ('if overridden is not None:', 'if False:', "a later reject does not override an approval"),
     ('floor = Label.INTERNAL if mapping.policy_clause_ids else Label.PUBLIC', 'floor = Label.PUBLIC', "a mapping that cites policies can be public"),
     ('self._link(cur, pack_id, report.id)', 'pass', "a pack does not inherit the label of a later impact"),
-    ('if not versions:', 'if False:', "an impact report for an unknown rule is stored"),
     ('"ORDER BY mapping_id"', '"ORDER BY mapping_id DESC"', "lineage order is not stable"),
     ('assert_result_hash(report)\n\n        def work(cur):', 'def work_unused(cur): pass\n\n        def work(cur):', "an impact report with a wrong result_hash is stored"),
     ('if clash is not None:', 'if False:', "two different results are stored for one rule, snapshot and engine"),
@@ -62,10 +61,11 @@ MUTATIONS = [
     ('if stored != decision.comment:', 'if False:', "a decision is silently re-recorded with another comment"),
     ('if same is None:', 'if False:', "a deployment is silently re-recorded with another status"),
     ('!= case_id:\n                raise errors.Conflict(f"mapping {mapping.id} belongs to another case")', '!= case_id and False:\n                raise errors.Conflict(f"mapping {mapping.id} belongs to another case")', "a mapping can move to another case"),
-    ('except pgerr.DataError:', 'except ZeroDivisionError:', "a database data error escapes the error taxonomy"),
     ('label=self._label_of(cur, f"obligation:{key}"))', 'label=self._own_label(cur, f"obligation:{key}"))', "an obligation shows only its own label"),
     ('check_grounding(found, self._read_clause(cur, found.clause_id))', 'pass', "an edited obligation span is served as grounded"),
     ('if len(ids_) > _MAX_IDS:', 'if False:', "an unbounded id list is accepted"),
+    ('if self._read_pin(cur, pin.snapshot_id) != pin:', 'if False:', "a snapshot pin can be redefined"),
+    ('if not pin.synthetic and pin.label < Label.RESTRICTED:', 'if False:', "real data can be pinned below RESTRICTED"),
     ('if not _SCHEMA_NAME.match(schema):', 'if False:', "a schema name is not validated"),
 ]
 

@@ -36,6 +36,7 @@ from services.contracts.models import (
     Mapping,
     Receipt,
     RuleRef,
+    SnapshotPin,
 )
 from services.contracts.registry_support import (
     assert_int32,
@@ -473,6 +474,34 @@ class PostgresRegistry:
         return self._run(work)
 
     # ---- impact reports -----------------------------------------------------------------------------------------
+    def put_snapshot_pin(self, pin: SnapshotPin) -> str:
+        pin = checked(SnapshotPin, pin)
+        if not pin.synthetic and pin.label < Label.RESTRICTED:
+            raise errors.PolicyViolation("a snapshot of real data must be pinned as RESTRICTED")
+
+        def work(cur):
+            cur.execute("INSERT INTO snapshot_pin (snapshot_id, snapshot_hash, label, synthetic, expires_at) "
+                        "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (snapshot_id) DO NOTHING",
+                        (pin.snapshot_id, pin.snapshot_hash, pin.label.name, pin.synthetic, pin.expires_at))
+            if self._read_pin(cur, pin.snapshot_id) != pin:
+                raise errors.Conflict(
+                    f"{pin.snapshot_id} is already pinned with a different hash, label or synthetic flag")
+            return pin.snapshot_id
+        return self._run(work)
+
+    @staticmethod
+    def _read_pin(cur, snapshot_id: str) -> SnapshotPin:
+        assert_storable(snapshot_id, "snapshot id")
+        row = cur.execute("SELECT snapshot_hash, label, synthetic, expires_at FROM snapshot_pin "
+                          "WHERE snapshot_id = %s", (snapshot_id,)).fetchone()
+        if row is None:
+            raise errors.NotFound(f"no pin for {snapshot_id}")
+        return SnapshotPin(snapshot_id=snapshot_id, snapshot_hash=row[0], label=Label.parse(row[1]), synthetic=row[2],
+                           expires_at=row[3])
+
+    def get_snapshot_pin(self, snapshot_id: str) -> SnapshotPin:
+        return self._run(lambda cur: self._read_pin(cur, snapshot_id))
+
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str:
         report = checked(ImpactReport, report)
         assert_result_hash(report)

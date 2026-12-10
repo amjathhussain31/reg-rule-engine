@@ -45,6 +45,7 @@ MASKED_FIELDS = ("txn.id", "customer_id", "account_id")  # identifiers; everythi
 ALWAYS_REQUIRED = ("txn.id", "txn.ts")
 _PREFIX = {"txn.id": "t", "customer_id": "C", "account_id": "A"}
 _MIN_KEY_BYTES = 16
+_HASH_RE = re.compile(r"sha256:[0-9a-f]{64}")
 _KEY_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _SEGMENT_RE = re.compile(r"[a-z0-9_-]{1,32}")  # segment names travel into flags and reports: keep them plain
 _MAX_ID_CHARS = 64
@@ -76,18 +77,41 @@ class SnapshotMeta:
         return d
 
     @staticmethod
-    def from_dict(d: dict) -> SnapshotMeta:
+    def from_dict(d: object) -> SnapshotMeta:
+        """Every field is type-checked: an edited or malformed meta.json is a SchemaFailure, never a KeyError, a
+        ValueError or an AttributeError, and `synthetic` must be a real bool (so "yes" or 1 cannot pass as true)."""
+        if not isinstance(d, dict):
+            raise errors.SchemaFailure("snapshot metadata is not a JSON object")
         d = dict(d)
+        name = d.get("id") if isinstance(d.get("id"), str) else "?"
         stored = d.pop("meta_hash", None)
-        if stored != meta_hash(d):
-            raise errors.SchemaFailure(f"snapshot {d.get('id')}: metadata does not match its meta hash (file edited)")
-        d["label"] = Label.parse(d["label"])
-        d["created_at"] = datetime.fromisoformat(d["created_at"])
-        d["expires_at"] = datetime.fromisoformat(d["expires_at"]) if d.get("expires_at") else None
         try:
-            return SnapshotMeta(**d)
-        except TypeError as e:  # an unknown or missing key in an edited file
-            raise errors.SchemaFailure(f"snapshot {d.get('id')}: metadata has unexpected or missing keys") from e
+            if stored != meta_hash(d):
+                raise errors.SchemaFailure(f"snapshot {name}: metadata does not match its meta hash (file edited)")
+            meta = SnapshotMeta(**{**d, "label": Label.parse(d["label"]),
+                                   "created_at": datetime.fromisoformat(d["created_at"]),
+                                   "expires_at": (datetime.fromisoformat(d["expires_at"])
+                                                  if d.get("expires_at") else None)})
+            meta._check_types()
+            return meta
+        except errors.SchemaFailure:
+            raise
+        except (KeyError, TypeError, ValueError, AttributeError) as e:  # missing or unexpected key, bad date or label
+            raise errors.SchemaFailure(f"snapshot {name}: metadata is malformed ({type(e).__name__})") from e
+
+    def _check_types(self) -> None:
+        def strs(v) -> bool:
+            return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+        ok = (isinstance(self.id, str) and isinstance(self.hash, str) and _HASH_RE.fullmatch(self.hash) is not None
+              and type(self.records) is int and self.records >= 0 and strs(self.fields) and strs(self.masked_fields)
+              and self.masking in MASKING_LEVELS and type(self.synthetic) is bool and type(self.format) is int
+              and isinstance(self.extra, dict) and self.created_at.tzinfo is not None
+              and (self.expires_at is None or self.expires_at.tzinfo is not None)
+              and (self.masking_key_id is None
+                   or (isinstance(self.masking_key_id, str) and _KEY_ID_RE.fullmatch(self.masking_key_id))))
+        if not ok:
+            raise errors.SchemaFailure(f"snapshot {self.id}: metadata has a field of the wrong type or value")
 
 
 _NOT_HASHED = ("created_at", "meta_hash")  # expires_at and extra carry meaning (retention, free-form data): hashed
@@ -99,10 +123,17 @@ def meta_hash(d: dict) -> str:
     return "sha256:" + hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text())
+    except (ValueError, UnicodeDecodeError, RecursionError) as e:  # not JSON, not text, or nested too deeply
+        raise errors.SchemaFailure(f"{path.parent.name}: meta.json is not valid JSON") from e
+
+
 def _assert_protection_intact(meta: SnapshotMeta) -> None:
     """Real data must still carry the protection create() gave it, even if meta.json was edited and re-hashed:
     RESTRICTED, pseudonymised, with every identifier masked. (A stronger pin, outside the file, is a P1.3 item.)"""
-    if meta.synthetic:
+    if meta.synthetic is True:
         return
     expected = {n for n in MASKED_FIELDS if n in meta.fields}
     if (meta.label < Label.RESTRICTED or meta.masking != "pseudonymised" or set(meta.masked_fields) != expected
@@ -299,7 +330,7 @@ class ParquetSnapshotStore:
         path = final / "meta.json"
         if not path.exists():
             return None
-        old = SnapshotMeta.from_dict(json.loads(path.read_text()))
+        old = SnapshotMeta.from_dict(_read_json(path))
         keep = {k: v for k, v in meta.to_dict().items() if k not in ("created_at", "meta_hash")}
         have = {k: v for k, v in old.to_dict().items() if k not in ("created_at", "meta_hash")}
         if keep == have:
@@ -367,6 +398,8 @@ class ParquetSnapshotStore:
             raise errors.NotFound(f"snapshot {snapshot_id}")
         if path.stat().st_size > _MAX_META_BYTES:
             raise errors.SchemaFailure(f"snapshot {snapshot_id}: metadata file is too large")
-        meta = SnapshotMeta.from_dict(json.loads(path.read_text()))
+        meta = SnapshotMeta.from_dict(_read_json(path))
+        if meta.id != f"snapshot:{_key(snapshot_id)}":  # a copied folder must not pass as another snapshot
+            raise errors.SchemaFailure("snapshot metadata names a different snapshot than the folder it is in")
         _assert_protection_intact(meta)
         return meta

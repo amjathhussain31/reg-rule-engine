@@ -15,9 +15,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAP, GUARD, BT = "services/rules/snapshot.py", "services/rules/guardrails.py", "services/rules/backtest.py"
-TESTS = ["tests/unit/test_snapshot_store.py", "tests/unit/test_guardrails.py", "tests/unit/test_backtest.py"]
+TESTS = ["tests/unit/test_snapshot_pin.py", "tests/unit/test_snapshot_store.py", "tests/unit/test_guardrails.py", "tests/unit/test_backtest.py"]
 
 # (file, old text, new text, what the weakening does)
+# Not listed: a non-bool `synthetic` is refused twice (the type check in SnapshotMeta and the `is True` protection guard),
+# so removing either alone changes nothing a test can see; test_snapshot_pin.py proves the combined behaviour.
 MUTATIONS = [
     (SNAP, 'if masking == "none" and not synthetic:', "if False:", "real data may be stored unmasked"),
     (SNAP, "or len(masking_key) < _MIN_KEY_BYTES", "or False", "a weak masking key is accepted"),
@@ -79,7 +81,7 @@ MUTATIONS = [
     (SNAP, "_NOT_HASHED = (\"created_at\", \"meta_hash\")", "_NOT_HASHED = (\"created_at\", \"expires_at\", \"meta_hash\", \"extra\")", "retention and extras are outside the meta hash"),
     (SNAP, "if path.stat().st_size > _MAX_META_BYTES:", "if False:", "a huge meta.json is read"),
     (SNAP, "if len(snapshot_id) > 2 * _MAX_ID_CHARS:", "if False:", "an overlong id is parsed and echoed"),
-    (SNAP, "except TypeError as e:  # an unknown or missing key", "except ZeroDivisionError as e:  # an unknown or missing key", "an edited meta.json with a foreign key crashes"),
+    (SNAP, "except (KeyError, TypeError, ValueError, AttributeError) as e:", "except ZeroDivisionError as e:", "an edited meta.json with a foreign or missing key crashes"),
     (BT, "\"enable_external_access\": False", "\"enable_external_access\": True", "the backtest database can read files"),
     (BT, "con.execute(\"SET lock_configuration = true\")", "pass", "the sandbox settings can be changed again"),
     (BT, "if work > self.cross_check_max_work:", "if False:", "an unaffordable cross-check is not refused"),
@@ -91,6 +93,22 @@ MUTATIONS = [
     (BT, "|{c.min_segment_records}|{self.cross_check_max_records}\".encode())", "|{c.min_segment_records}\".encode())", "the cross-check limit is not pinned in the engine version"),
     (BT, "meta_obj, table = self.snapshots.load_full_verified(snapshot_id)", "meta_obj, table = self.snapshots.load_full_verified(snapshot_id); self.snapshots.meta(snapshot_id)", "the metadata is read twice per run"),
     (BT, "if meta_obj.expires_at is not None and self._clock() >= meta_obj.expires_at:", "if False:", "expired snapshots are used (single-read path)"),
+    (BT, "        if ((pin.snapshot_hash, pin.label, pin.synthetic, pin.expires_at)\n                != (meta.hash, meta.label, meta.synthetic, meta.expires_at)):", "        if False:", "metadata that disagrees with the registry pin is accepted"),
+    (BT, "        except errors.NotFound:\n            raise errors.PolicyViolation(f\"snapshot {meta.id} has no pin", "        except errors.NotFound:\n            return\n            raise errors.PolicyViolation(f\"snapshot {meta.id} has no pin", "an unpinned snapshot is accepted"),
+    (SNAP, "and self.masking in MASKING_LEVELS", "and True", "an unknown masking level passes the type check"),
+    (SNAP, "    except (ValueError, UnicodeDecodeError, RecursionError) as e:  # not JSON, not text, or nested too deeply", "    except ZeroDivisionError as e:  # x", "a non-JSON meta.json escapes the error taxonomy"),
+    (SNAP, "        if not isinstance(d, dict):\n            raise errors.SchemaFailure(\"snapshot metadata is not a JSON object\")", "        pass", "a JSON list as meta.json escapes the error taxonomy"),
+    (BT, "if not (self.allow_unpinned_synthetic and meta.synthetic):", "if not meta.synthetic:", "a run without a registry trusts the synthetic claim"),
+    (BT, "if not (self.allow_unpinned_synthetic and meta.synthetic):", "if False:", "a run without a registry is allowed for any data"),
+    (SNAP, '        if meta.id != f"snapshot:{_key(snapshot_id)}":', "        if False:", "a copied snapshot folder passes as another snapshot"),
+    (SNAP, "except (ValueError, UnicodeDecodeError, RecursionError) as e:", "except (ValueError, UnicodeDecodeError) as e:", "deeply nested meta.json escapes the error taxonomy"),
+    (SNAP, "and self.created_at.tzinfo is not None", "and True", "a naive created_at passes the type check"),
+    (SNAP, "(self.expires_at is None or self.expires_at.tzinfo is not None)", "True", "a naive expires_at passes the type check"),
+    (SNAP, "_HASH_RE.fullmatch(self.hash) is not None", "True", "a malformed content hash passes the type check"),
+    (BT, "((pin.snapshot_hash, pin.label, pin.synthetic, pin.expires_at)\n                != (meta.hash, meta.label, meta.synthetic, meta.expires_at))", "((pin.snapshot_hash, pin.label, pin.expires_at)\n                != (meta.hash, meta.label, meta.expires_at))", "the synthetic flag is not compared with the pin"),
+    (BT, "((pin.snapshot_hash, pin.label, pin.synthetic, pin.expires_at)\n                != (meta.hash, meta.label, meta.synthetic, meta.expires_at))", "((pin.snapshot_hash, pin.synthetic, pin.expires_at)\n                != (meta.hash, meta.synthetic, meta.expires_at))", "the label is not compared with the pin"),
+    (BT, "((pin.snapshot_hash, pin.label, pin.synthetic, pin.expires_at)\n                != (meta.hash, meta.label, meta.synthetic, meta.expires_at))", "((pin.label, pin.synthetic, pin.expires_at)\n                != (meta.label, meta.synthetic, meta.expires_at))", "the snapshot hash is not compared with the pin"),
+    (BT, "((pin.snapshot_hash, pin.label, pin.synthetic, pin.expires_at)\n                != (meta.hash, meta.label, meta.synthetic, meta.expires_at))", "((pin.snapshot_hash, pin.label, pin.synthetic)\n                != (meta.hash, meta.label, meta.synthetic))", "the expiry is not compared with the pin"),
     (SNAP, "except InvalidOperation as e:", "except ZeroDivisionError as e:", "a non-numeric amount string crashes outside the error taxonomy"),
 ]
 

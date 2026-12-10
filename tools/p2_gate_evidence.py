@@ -11,6 +11,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from data.generator import generate  # noqa: E402
+from services.contracts.fakes.registry import InMemoryRegistry  # noqa: E402
+from services.contracts.models import SnapshotPin  # noqa: E402
+from services.registry.labels import Label  # noqa: E402
 from services.rules.backtest import Backtester, verify_result_hash  # noqa: E402
 from services.rules.snapshot import ParquetSnapshotStore  # noqa: E402
 from tests.helpers import make_rule  # noqa: E402
@@ -23,6 +26,16 @@ def build(root: Path, records):
     store = ParquetSnapshotStore(root)
     meta = store.create("gate", records, masking_key=KEY, masking_key_id="gate-key")
     return store, meta
+
+
+def pins(store):
+    """EVIDENCE ONLY, do not copy: a registry holding a pin read back from the store's own meta.json. A real pin must
+    come from the metadata create() returned, never from a re-read of a file someone may have edited (P6 task)."""
+    reg = InMemoryRegistry()
+    m = store.meta("snapshot:gate")
+    reg.put_snapshot_pin(SnapshotPin(snapshot_id="snapshot:gate", snapshot_hash=m["hash"],
+                                     label=Label.parse(m["label"]), synthetic=m["synthetic"]))  # no expiry
+    return reg
 
 
 def oracle_window_fires(records) -> set[str]:
@@ -54,7 +67,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
         store_a, meta_a = build(Path(a), records)
         store_b, meta_b = build(Path(b), records)  # rebuilt from scratch in a second place
-        bt_a, bt_b = Backtester(store_a), Backtester(store_b)
+        bt_a, bt_b = Backtester(store_a, registry=pins(store_a)), Backtester(store_b, registry=pins(store_b))
 
         print("== 1. the same backtest, run repeatedly ==")
         runs = [("store A, run 1", bt_a.run(agg_rule, "snapshot:gate")),

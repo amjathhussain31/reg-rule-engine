@@ -14,11 +14,11 @@ VERSIONS = sorted((MIGRATIONS / "versions").glob("0*.py"))
 EXPECTED_TABLES = {
     "alembic_version", "case_record", "circular", "clause", "obligation", "policy_doc", "policy_chunk", "mapping",
     "rule", "rule_version", "artifact_label", "artifact_parent", "audit_event", "impact_report", "approval_pack",
-    "approval", "approval_event", "deployment", "model_call_audit", "gold_set_item",
+    "approval", "approval_event", "deployment", "model_call_audit", "gold_set_item", "snapshot_pin",
 }
 APPEND_ONLY = ["rule_version", "impact_report", "approval_pack", "approval", "approval_event", "deployment",
                "audit_event", "model_call_audit", "clause", "obligation", "mapping", "rule", "policy_doc",
-               "policy_chunk", "artifact_parent"]
+               "policy_chunk", "artifact_parent", "snapshot_pin"]
 
 
 # ---- static rules (need no database) --------------------------------------------------------------------------
@@ -251,6 +251,22 @@ def test_append_only_triggers_exist(db, table):
     rows = db.execute("SELECT tgname FROM pg_trigger WHERE tgrelid = %s::regclass AND NOT tgisinternal",
                       (table,)).fetchall()
     assert rows, f"{table} has no immutability trigger"
+
+
+def test_snapshot_pins_are_append_only_and_real_data_must_be_restricted(db):
+    import psycopg
+
+    h = "sha256:" + "a" * 64
+    db.execute("INSERT INTO snapshot_pin (snapshot_id, snapshot_hash, label, synthetic) "
+               "VALUES ('snapshot:p', %s, 'RESTRICTED', false)", (h,))
+    raises(db, "UPDATE snapshot_pin SET label = 'PUBLIC'", kind=psycopg.errors.RaiseException)
+    raises(db, "UPDATE snapshot_pin SET synthetic = true", kind=psycopg.errors.RaiseException)
+    raises(db, "DELETE FROM snapshot_pin", kind=psycopg.errors.RaiseException)
+    raises(db, "TRUNCATE snapshot_pin", kind=psycopg.errors.RaiseException)
+    raises(db, f"INSERT INTO snapshot_pin (snapshot_id, snapshot_hash, label, synthetic) "
+               f"VALUES ('snapshot:q', '{h}', 'PUBLIC', false)", kind=psycopg.errors.CheckViolation)
+    db.execute("INSERT INTO snapshot_pin (snapshot_id, snapshot_hash, label, synthetic) "
+               f"VALUES ('snapshot:r', '{h}', 'PUBLIC', true)")  # synthetic data may carry any label
 
 
 def test_rule_versions_are_immutable(db):

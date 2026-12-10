@@ -25,6 +25,7 @@ from services.contracts.models import (
     Mapping,
     Receipt,
     RuleRef,
+    SnapshotPin,
 )
 from services.contracts.registry_support import assert_int32, assert_plain_json, assert_result_hash, assert_storable
 from services.contracts.registry_support import checked as _checked
@@ -40,6 +41,7 @@ from services.rules.dsl.schema import validate_rule
 class InMemoryRegistry:
     def __init__(self) -> None:
         self._cases: dict[str, CaseInfo] = {}
+        self._pins: dict[str, SnapshotPin] = {}
         self._circulars: dict[str, Circular] = {}
         self._clauses: dict[str, Clause] = {}
         self._obligations: dict[str, Obligation] = {}
@@ -262,6 +264,23 @@ class InMemoryRegistry:
         return out
 
     # ---- impact reports ----
+    def put_snapshot_pin(self, pin: SnapshotPin) -> str:
+        pin = _checked(SnapshotPin, pin)
+        if not pin.synthetic and pin.label < Label.RESTRICTED:
+            raise errors.PolicyViolation("a snapshot of real data must be pinned as RESTRICTED")
+        existing = self._pins.get(pin.snapshot_id)
+        if existing is not None and existing != pin:
+            raise errors.Conflict(f"{pin.snapshot_id} is already pinned with a different hash, label or synthetic flag")
+        self._pins.setdefault(pin.snapshot_id, pin.model_copy(deep=True))
+        return pin.snapshot_id
+
+    def get_snapshot_pin(self, snapshot_id: str) -> SnapshotPin:
+        assert_storable(snapshot_id, "snapshot id")
+        try:
+            return self._pins[snapshot_id].model_copy(deep=True)
+        except KeyError:
+            raise errors.NotFound(f"no pin for {snapshot_id}") from None
+
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str:
         report = _checked(ImpactReport, report)
         assert_result_hash(report)

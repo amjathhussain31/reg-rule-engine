@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -12,7 +13,7 @@ import pytest
 from data.generator import generate
 from services.contracts import errors
 from services.contracts.fakes.audit import InMemoryAuditLog
-from services.contracts.models import ImpactReport, RuleRef
+from services.contracts.models import ImpactReport, RuleRef, SnapshotPin
 from services.registry.labels import Label
 from services.rules import backtest as bt
 from services.rules.backtest import Backtester, verify_result_hash
@@ -41,11 +42,31 @@ def ground_truth_records():
     return rows
 
 
+class PinsFromStore:
+    """TEST-ONLY (never copy into services/ or tools/). Stands in for the registry's snapshot pins: pins whatever
+    the store says, so the tests of the backtest itself
+    need no setup. The tests that are about pins (test_snapshot_pin.py) use a real registry and real pins."""
+
+    def __init__(self, store):
+        self.store = ParquetSnapshotStore(store.root)  # a second reader: the run's own reads stay countable
+
+    def get_snapshot_pin(self, snapshot_id):
+        m = self.store.meta(snapshot_id)
+        return SnapshotPin(snapshot_id=snapshot_id, snapshot_hash=m["hash"], label=Label.parse(m["label"]),
+                           synthetic=m["synthetic"],
+                           expires_at=datetime.fromisoformat(m["expires_at"]) if m["expires_at"] else None)
+
+
+def make_bt(store, **kw):
+    kw.setdefault("registry", PinsFromStore(store))
+    return Backtester(store, **kw)
+
+
 @pytest.fixture
 def env(tmp_path):
     store = ParquetSnapshotStore(tmp_path / "snaps", clock=lambda: NOW)
     store.create("gt", ground_truth_records(), masking_key=KEY, masking_key_id="k")
-    return store, Backtester(store, clock=lambda: NOW)
+    return store, make_bt(store, clock=lambda: NOW)
 
 
 def expected_fires(records, threshold):
@@ -85,7 +106,7 @@ def test_ground_truth_for_a_window_rule(tmp_path):
     store = ParquetSnapshotStore(tmp_path / "s")
     store.create("w", rows, masking_key=KEY, masking_key_id="k")
     rule = make_rule(scope=None)  # sum of cash deposits per customer over 24h at or above 1,000,000
-    report = Backtester(store).run(rule, "w")
+    report = make_bt(store).run(rule, "w")
     assert (report.records, report.fires) == (4, 1)
     assert [a.fields["amount"] for a in report.top_new_alerts] == ["500000.00"]
 
@@ -97,7 +118,7 @@ def test_reruns_are_hash_identical_even_from_a_fresh_store_and_connection(tmp_pa
         store = ParquetSnapshotStore(tmp_path / f"s{i}")
         store.create("big", rows, masking_key=KEY, masking_key_id="k")
         rule = make_rule(scope={"segments": ["retail", "sme"]})
-        results.append(Backtester(store).run(rule, "big", current=make_rule(scope=None, version=2)))
+        results.append(make_bt(store).run(rule, "big", current=make_rule(scope=None, version=2)))
     a, b = results
     assert a.result_hash == b.result_hash and a.id == b.id
     assert a.model_dump_json() == b.model_dump_json()
@@ -155,7 +176,7 @@ def test_masking_does_not_change_the_result(tmp_path):
     store = ParquetSnapshotStore(tmp_path / "s")
     store.create("raw", rows, masking="none", synthetic=True)
     store.create("masked", rows, masking_key=KEY, masking_key_id="k")
-    svc = Backtester(store)
+    svc = make_bt(store)
     rule = make_rule(scope={"segments": ["retail", "sme"]}, aggregate={
         "fn": "count", "over": "24h", "window": "sliding", "group_by": ["customer_id"], "op": ">=", "value": "2"})
     raw, masked = svc.run(rule, "raw"), svc.run(rule, "masked")
@@ -169,7 +190,7 @@ def test_the_two_evaluators_must_agree(env, monkeypatch):
     monkeypatch.setattr(bt, "evaluate_rule", lambda c, recs: {r["txn.id"]: True for r in recs})
     with pytest.raises(errors.EvaluatorMismatch):
         svc.run(plain_rule(), "gt")
-    skipped = Backtester(svc.snapshots, cross_check_max_records=5).run(plain_rule(), "gt")  # cross-check off
+    skipped = make_bt(svc.snapshots, cross_check_max_records=5).run(plain_rule(), "gt")  # cross-check off
     assert skipped.fires == 6 and "NOT_CROSS_CHECKED" in skipped.guardrail_flags  # and the report says so
     monkeypatch.undo()
     assert "NOT_CROSS_CHECKED" not in svc.run(plain_rule(), "gt").guardrail_flags  # checked: no such flag
@@ -180,7 +201,7 @@ def test_unbacktestable_when_the_snapshot_lacks_a_field(tmp_path):
     audit = InMemoryAuditLog()
     store = ParquetSnapshotStore(tmp_path / "s")
     store.create("nr", rows, masking_key=KEY, masking_key_id="k")
-    svc = Backtester(store, audit=audit)
+    svc = make_bt(store, audit=audit)
     with pytest.raises(errors.Unbacktestable, match="customer.risk"):
         svc.run(make_rule(when="customer.risk == 'high'", **PLAIN), "nr")
     with pytest.raises(errors.Unbacktestable, match="customer.risk"):  # the CURRENT rule counts too
@@ -203,10 +224,13 @@ def test_backtest_by_ref_checks_the_pinned_rule_hash(env):
         def get_rule_version(self, ref):
             return self.rule
 
+        def get_snapshot_pin(self, snapshot_id):
+            return PinsFromStore(store).get_snapshot_pin(snapshot_id)
+
     store, _ = env
     rule = plain_rule()
     good = RuleRef(rule_id=rule["id"], version=rule["version"], rule_hash=rule_hash(rule))
-    svc = Backtester(store, registry=Reg(rule), clock=lambda: NOW)
+    svc = make_bt(store, registry=Reg(rule), clock=lambda: NOW)
     assert svc.backtest(good, "snapshot:gt").rule_hash == good.rule_hash
     bad = good.model_copy(update={"rule_hash": "sha256:" + "1" * 64})
     with pytest.raises(errors.Conflict, match="hash"):
@@ -218,7 +242,7 @@ def test_backtest_by_ref_checks_the_pinned_rule_hash(env):
 def test_audit_event_and_label(env):
     store, _ = env
     audit = InMemoryAuditLog()
-    svc = Backtester(store, audit=audit, clock=lambda: NOW)
+    svc = make_bt(store, audit=audit, clock=lambda: NOW)
     report = svc.run(plain_rule(), "gt", case_id="case-1")
     (event,) = audit.events
     assert event.action == "backtest.completed" and event.case_id == "case-1"
@@ -243,8 +267,8 @@ def test_expired_snapshots_are_refused(tmp_path):
     store = ParquetSnapshotStore(tmp_path / "s", clock=lambda: NOW)
     store.create("old", ground_truth_records(), masking_key=KEY, masking_key_id="k", expires_at=NOW + timedelta(days=1))
     with pytest.raises(errors.PolicyViolation, match="expired"):
-        Backtester(store, clock=lambda: NOW + timedelta(days=2)).run(plain_rule(), "old")
-    assert Backtester(store, clock=lambda: NOW).run(plain_rule(), "old").records == 10
+        make_bt(store, clock=lambda: NOW + timedelta(days=2)).run(plain_rule(), "old")
+    assert make_bt(store, clock=lambda: NOW).run(plain_rule(), "old").records == 10
 
 
 def test_the_report_carries_no_floats(env):
@@ -266,7 +290,7 @@ def test_a_rule_that_tests_a_masked_identifier_is_unbacktestable_not_silently_wr
     store = ParquetSnapshotStore(tmp_path / "s")
     store.create("raw", rows, masking="none", synthetic=True)
     store.create("masked", rows, masking_key=KEY, masking_key_id="k")
-    svc = Backtester(store)
+    svc = make_bt(store)
     for when in (f"customer_id == '{target}'", f"account_id == '{rows[0]['account_id']}'", "txn.id == 't0000000'",
                  f"customer_id in ['{target}']", "len(customer_id) == 6"):
         rule = make_rule(when=when, **PLAIN)
@@ -298,7 +322,7 @@ def test_rates_round_half_even_to_six_places(tmp_path):
     rows = [rec(i, f"2027-01-0{2 + i} 10:00:00", amount=a, cust=f"C{i}") for i, a in enumerate(amounts)]
     store = ParquetSnapshotStore(tmp_path / "s")
     store.create("three", rows, masking_key=KEY, masking_key_id="k")
-    report = Backtester(store).run(plain_rule(), "three")
+    report = make_bt(store).run(plain_rule(), "three")
     assert (report.records, report.fires) == (3, 2) and report.fire_rate == Decimal("0.666667")  # 2/3 rounds up
 
 
@@ -313,7 +337,7 @@ def test_the_guardrail_thresholds_are_part_of_what_pins_the_result(env):
     from services.rules.guardrails import GuardrailConfig
 
     store, svc = env
-    other = Backtester(store, config=GuardrailConfig(volume_multiple=Decimal("10")), clock=lambda: NOW)
+    other = make_bt(store, config=GuardrailConfig(volume_multiple=Decimal("10")), clock=lambda: NOW)
     a, b = svc.run(plain_rule(), "gt"), other.run(plain_rule(), "gt")
     assert svc.engine_version != other.engine_version and a.engine_version != b.engine_version
     assert a.result_hash != b.result_hash
@@ -325,9 +349,9 @@ def test_backtest_database_cannot_read_files_or_change_its_settings(tmp_path):
     secret.write_text("a\n1\n")
     con = _sandboxed_connection()
     try:
-        with pytest.raises(Exception):  # noqa: B017, PT011  (duckdb raises its own error classes)
+        with pytest.raises(duckdb.PermissionException):
             con.execute(f"SELECT * FROM read_csv('{secret}')").fetchall()
-        with pytest.raises(Exception):  # noqa: B017, PT011
+        with pytest.raises(duckdb.InvalidInputException):
             con.execute("SET memory_limit = '1GB'")  # any setting: the configuration is locked
         assert con.execute("SELECT 1").fetchone() == (1,)
     finally:
@@ -337,11 +361,11 @@ def test_backtest_database_cannot_read_files_or_change_its_settings(tmp_path):
 # ---- found by the invariant-guardian at the P2 gate ---------------------------------------------------------------
 def test_the_cross_check_limit_is_part_of_the_pinned_engine_version(env):
     store, _ = env
-    default = Backtester(store, clock=lambda: NOW)
-    small = Backtester(store, clock=lambda: NOW, cross_check_max_records=5)
+    default = make_bt(store, clock=lambda: NOW)
+    small = make_bt(store, clock=lambda: NOW, cross_check_max_records=5)
     assert default.engine_version != small.engine_version
     # same limit: same version; and the two limits really do give different reports under their own versions
-    assert default.engine_version == Backtester(store, clock=lambda: NOW).engine_version
+    assert default.engine_version == make_bt(store, clock=lambda: NOW).engine_version
     r1 = default.run(plain_rule(), "snapshot:gt")
     r2 = small.run(plain_rule(), "snapshot:gt")
     assert r1.result_hash != r2.result_hash and r1.engine_version != r2.engine_version
@@ -359,7 +383,7 @@ def test_the_snapshot_metadata_is_read_once_per_run(env, monkeypatch):
 
 def test_expiry_is_still_enforced_with_the_single_read(env):
     store, _ = env
-    late = Backtester(store, clock=lambda: NOW + timedelta(days=4000))
+    late = make_bt(store, clock=lambda: NOW + timedelta(days=4000))
     store.create("short", ground_truth_records(), masking_key=KEY, masking_key_id="k",
                  expires_at=NOW + timedelta(days=1))
     with pytest.raises(errors.PolicyViolation):
@@ -381,11 +405,11 @@ def _count_rule():
 def test_a_cross_check_that_would_take_too_long_is_refused_with_a_clear_error(tmp_path):
     store = _one_big_group(tmp_path, 200)  # one group of 200 rows: 40,000 steps
     with pytest.raises(errors.PolicyViolation) as e:
-        Backtester(store, clock=lambda: NOW, cross_check_max_work=39_999).run(_count_rule(), "big")
+        make_bt(store, clock=lambda: NOW, cross_check_max_work=39_999).run(_count_rule(), "big")
     msg = str(e.value)
     assert "40,000" in msg and "39,999" in msg and "200" in msg  # the estimate, the limit, the largest group
     assert "cross_check_max_work" in msg and "cross_check_max_records" in msg  # and what the owner can do
-    ok = Backtester(store, clock=lambda: NOW, cross_check_max_work=40_000).run(_count_rule(), "big")
+    ok = make_bt(store, clock=lambda: NOW, cross_check_max_work=40_000).run(_count_rule(), "big")
     assert ok.records == 200 and "NOT_CROSS_CHECKED" not in ok.guardrail_flags  # exactly at the limit: runs
 
 
@@ -394,31 +418,31 @@ def test_the_work_limit_counts_squares_per_group_not_rows(tmp_path):
     store = ParquetSnapshotStore(tmp_path / "many", clock=lambda: NOW)
     store.create("many", rows, masking_key=KEY, masking_key_id="k")
     # 100 groups of 2 rows = 400 steps, although one group of 200 rows would be 40,000
-    Backtester(store, clock=lambda: NOW, cross_check_max_work=400).run(_count_rule(), "many")
+    make_bt(store, clock=lambda: NOW, cross_check_max_work=400).run(_count_rule(), "many")
     with pytest.raises(errors.PolicyViolation):
-        Backtester(store, clock=lambda: NOW, cross_check_max_work=399).run(_count_rule(), "many")
+        make_bt(store, clock=lambda: NOW, cross_check_max_work=399).run(_count_rule(), "many")
 
 
 def test_a_flat_rule_costs_one_step_per_row_and_the_current_rule_counts_too(tmp_path):
     store = _one_big_group(tmp_path, 200)
-    Backtester(store, clock=lambda: NOW, cross_check_max_work=200).run(plain_rule(), "big")
+    make_bt(store, clock=lambda: NOW, cross_check_max_work=200).run(plain_rule(), "big")
     with pytest.raises(errors.PolicyViolation):
-        Backtester(store, clock=lambda: NOW, cross_check_max_work=199).run(plain_rule(), "big")
+        make_bt(store, clock=lambda: NOW, cross_check_max_work=199).run(plain_rule(), "big")
     with pytest.raises(errors.PolicyViolation):  # new (flat, 200) + current (aggregate, 40,000)
-        Backtester(store, clock=lambda: NOW, cross_check_max_work=40_000).run(
+        make_bt(store, clock=lambda: NOW, cross_check_max_work=40_000).run(
             plain_rule(), "big", current=_count_rule())
 
 
 def test_the_work_limit_does_not_apply_when_the_cross_check_is_already_off(tmp_path):
     store = _one_big_group(tmp_path, 200)
-    r = Backtester(store, clock=lambda: NOW, cross_check_max_records=10, cross_check_max_work=1).run(
+    r = make_bt(store, clock=lambda: NOW, cross_check_max_records=10, cross_check_max_work=1).run(
         _count_rule(), "big")
     assert "NOT_CROSS_CHECKED" in r.guardrail_flags  # the flagged path stays the documented alternative
 
 
 def test_the_work_limit_never_changes_a_report_or_the_engine_version(tmp_path):
     store = _one_big_group(tmp_path, 50)
-    a = Backtester(store, clock=lambda: NOW, cross_check_max_work=10**9)
-    b = Backtester(store, clock=lambda: NOW, cross_check_max_work=2_500)
+    a = make_bt(store, clock=lambda: NOW, cross_check_max_work=10**9)
+    b = make_bt(store, clock=lambda: NOW, cross_check_max_work=2_500)
     assert a.engine_version == b.engine_version
     assert a.run(_count_rule(), "big").result_hash == b.run(_count_rule(), "big").result_hash

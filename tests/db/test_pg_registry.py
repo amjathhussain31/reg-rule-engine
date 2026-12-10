@@ -11,6 +11,7 @@ from services.contracts import errors
 from services.contracts.contract_tests.icd1 import (
     CIRCULAR_ID,
     make_circular,
+    make_impact,
     make_obligation,
     make_rule,
 )
@@ -231,6 +232,15 @@ def test_a_rule_changed_after_approval_cannot_be_recorded_as_deployed(reg, db):
                       published_at=datetime(2027, 3, 1, tzinfo=UTC), status="PUBLISHED")
     with pytest.raises(errors.Conflict, match="was changed"):
         reg.record_deployment("case-1", receipt, aid)
+
+
+def test_an_impact_report_is_not_stored_for_rule_content_that_no_longer_matches_its_hash(reg, db):
+    ref = seed(reg)
+    db.execute("ALTER TABLE rule_version DISABLE TRIGGER USER")
+    db.execute("UPDATE rule_version SET body = jsonb_set(body, '{aggregate,value}', '\"1.00\"')")
+    db.execute("ALTER TABLE rule_version ENABLE TRIGGER USER")
+    with pytest.raises(errors.Conflict, match="was changed"):
+        reg.put_impact_report(make_impact(ref.rule_hash), "case-1")
 
 
 @pytest.mark.parametrize("field,value", [("page", 2**40)])

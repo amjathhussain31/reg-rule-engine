@@ -17,6 +17,7 @@ from services.contracts.models import (
     Mapping,
     Receipt,
     RuleRef,
+    SnapshotPin,
 )
 from services.contracts.protocols import Registry
 from services.registry.labels import Label
@@ -444,6 +445,52 @@ class Icd1Suite:
         assert registry.get_clause(CLAUSE_ID).text == CLAUSE_TEXT  # untouched
         with pytest.raises(errors.NotFound):  # nothing from the refused circular was kept
             registry.get_circular("CIR-OTHER")
+
+    def test_a_circular_cannot_be_redefined_but_can_be_re_put_unchanged(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_circular(make_circular())  # identical: idempotent
+        with pytest.raises(errors.Conflict):
+            registry.put_circular(make_circular().model_copy(update={"title": "Another title"}))
+        assert registry.get_circular(CIRCULAR_ID).title == "Cash reporting"
+
+    def test_a_mapping_cannot_be_redefined_and_lineage_lists_mappings_in_id_order(self, registry):
+        ref = self.seed(registry)
+        later = f"mapping:{U3}"
+        registry.put_mapping("case-1", make_mapping(id=later))
+        registry.put_mapping("case-1", make_mapping())  # id U1, stored second
+        with pytest.raises(errors.Conflict):
+            registry.put_mapping("case-1", make_mapping(verdict="GAP"))
+        assert registry.lineage(ref).mappings == [f"mapping:{U1}", later]
+
+    # -- snapshot pins (owner decision 2026-12-10): the registry, not meta.json, says what a snapshot is --
+    def test_a_snapshot_pin_round_trips_and_is_immutable(self, registry):
+        pin = SnapshotPin(snapshot_id="snapshot:s1", snapshot_hash=H, label=Label.RESTRICTED, synthetic=False)
+        assert registry.put_snapshot_pin(pin) == "snapshot:s1"
+        assert registry.put_snapshot_pin(pin) == "snapshot:s1"  # identical: idempotent
+        assert registry.get_snapshot_pin("snapshot:s1") == pin
+        for other in (pin.model_copy(update={"snapshot_hash": "sha256:" + "1" * 64}),
+                      pin.model_copy(update={"synthetic": True, "label": Label.PUBLIC}),
+                      pin.model_copy(update={"label": Label.RESTRICTED, "synthetic": True})):
+            with pytest.raises(errors.Conflict):
+                registry.put_snapshot_pin(other)
+        assert registry.get_snapshot_pin("snapshot:s1") == pin
+        with pytest.raises(errors.NotFound):
+            registry.get_snapshot_pin("snapshot:unknown")
+        with pytest.raises(errors.SchemaFailure):
+            registry.get_snapshot_pin("snapshot:a\x00b")
+        later = pin.model_copy(update={"snapshot_id": "snapshot:s2", "expires_at": NOW})
+        registry.put_snapshot_pin(later)
+        assert registry.get_snapshot_pin("snapshot:s2").expires_at == NOW
+        with pytest.raises(errors.Conflict):  # a different expiry is a different pin
+            registry.put_snapshot_pin(later.model_copy(update={"expires_at": None}))
+
+    def test_real_data_can_only_be_pinned_as_restricted(self, registry):
+        for label in (Label.PUBLIC, Label.INTERNAL):
+            with pytest.raises(errors.PolicyViolation):
+                registry.put_snapshot_pin(
+                    SnapshotPin(snapshot_id="snapshot:real", snapshot_hash=H, label=label, synthetic=False))
+        registry.put_snapshot_pin(
+            SnapshotPin(snapshot_id="snapshot:fake", snapshot_hash=H, label=Label.PUBLIC, synthetic=True))
 
     def test_a_clause_must_belong_to_the_circular_that_contains_it(self, registry):
         stray = Clause(id="CIR-A/1", circular_id="CIR-B", path=["1"], text="x")
