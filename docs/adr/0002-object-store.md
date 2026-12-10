@@ -1,6 +1,6 @@
 # ADR 0002: Object store (replaces MinIO)
 
-- Status: Proposed (2026-12-10), waiting for the owner's choice
+- Status: Accepted (2026-12-10, owner chose A, SeaweedFS)
 - Supersedes: Master Context section 6 line "Object store (MinIO for development)"
 
 ## Context

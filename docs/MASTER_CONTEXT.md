@@ -702,7 +702,7 @@ erDiagram
 
 - **PostgreSQL 16 + pgvector** holds: circulars, clauses, obligations, policy documents and chunks (embedding column plus full-text index for **hybrid** BM25 and dense retrieval), mappings, rules, immutable rule versions, backtest runs, approvals, deployments, artefact labels, model-call audit, gold set, and the audit log. Row-level security separates business units. Alembic migrations, forward-only and backwards-compatible within a release.
 - **Immutable rule versions;** deployments reference `(rule id, version, hash)`. **Bitemporal fields:** *effective date* (when the obligation applies) differs from *deployed date* (when the system enforces it).
-- **Object store** (MinIO for development) for originals, extracted text, backtest outputs and evidence packs, referenced by content hash. **MinIO is AGPL-3.0 \[V\]**; see section 19.
+- **Object store** (SeaweedFS, S3 API, ADR 0002; replaces MinIO, which is archived upstream) for originals, extracted text, backtest outputs and evidence packs, referenced by content hash. **SeaweedFS is Apache-2.0 \[V\]**; see section 19.
 - **Git** is the rule source of truth: one pull request per change, signed commits, branch protection; the PR carries the evidence pack link.
 - **Audit log:** append-only, hash chain `hash_n = sha256(hash_{n-1} || canonical_json(event_n))`, periodically anchored to external write-once storage; a verifier job detects tampering.
 - **Snapshots:** Parquet, masked or synthetic, pinned by snapshot ID and hash; expire on a schedule and are recreatable. Retention follows the bank's regulatory schedule **\[A\]**.
@@ -927,7 +927,7 @@ Verified on 5 December 2026 by reading each project's LICENSE file in its offici
 | Prometheus | Apache-2.0 | permissive |  |
 | OpenBao | MPL-2.0 | file-level copyleft |  |
 | Drools (Apache KIE) | Apache-2.0 | permissive | Apache Incubator project |
-| **MinIO** | **AGPL-3.0** | strong copyleft | fine for an internal tool; take legal advice before offering as a service; candidate replacement SeaweedFS (Apache-2.0 **\[U\]**) |
+| SeaweedFS | Apache-2.0 **\[V\]** | permissive | replaces MinIO (AGPL-3.0, archived upstream 2026-04-25); ADR 0002 |
 | **Grafana** | **AGPL-3.0** | strong copyleft | same; candidate Apache Superset **\[U\]** |
 | pydantic, fastapi, pyyaml, pytest, temporalio, duckdb (Python) | MIT | permissive | pip metadata |
 | httpx, uvicorn | BSD-3-Clause | permissive | pip metadata |
@@ -1093,7 +1093,7 @@ global: {deployment_mode: hybrid, temperature: 0, max_tokens_per_case: 800000}
 | Temporal (dev server) / UI | 7233 / 8233 | SQLite file |
 | OPA | 8181 | policies mounted from `policies/opa` |
 | Keycloak | 8080 | `start-dev` |
-| MinIO / console | 9000 / 9001 | AGPL-3.0 |
+| SeaweedFS S3 API | 8333 | Apache-2.0 |
 | Prometheus / Grafana | 9090 / 3000 | Grafana AGPL-3.0 |
 | Gateway (profile `app`) | 8000 | `uvicorn services.gateway.serve:app` |
 

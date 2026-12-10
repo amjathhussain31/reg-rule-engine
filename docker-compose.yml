@@ -43,18 +43,15 @@ services:
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dev-only-change-me}
     ports: ["127.0.0.1:8080:8080"]
 
-  minio:                         # object store. NOTE: MinIO is AGPL-3.0 (verified); see docs/LICENSES.md
-    # BLOCKED, not pinned: `minio/minio` is not pullable from Docker Hub (checked 2026-12-09), so this would abort
-    # `make up`. It is in profile "objectstore" so the default stack starts without it. Nothing uses it before
-    # P2.3. The replacement (or a verified quay.io tag) needs `/decision`.
+  seaweedfs:                     # object store (ADR 0002, replaces MinIO). Apache-2.0; see docs/LICENSES.md
+    # Profile "objectstore": the default stack does not start it; nothing uses it before P2.3. Tag 4.57 exists on
+    # Docker Hub (checked 2026-12-10); the command line is NOT RUN (no Docker in the web VM). S3 API on 8333.
+    # No S3 identities are configured yet, so access is open: localhost-only bind, dev only. Auth comes with P2.3.
     profiles: ["objectstore"]
-    image: minio/minio:latest            # UNPINNED and probably unpullable
-    command: ["server", "/data", "--console-address", ":9001"]
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-devminio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dev-only-change-me}
-    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
-    volumes: [miniodata:/data]
+    image: chrislusf/seaweedfs:4.57      # pinned
+    command: ["server", "-s3", "-dir=/data"]
+    ports: ["127.0.0.1:8333:8333"]
+    volumes: [seaweedfsdata:/data]
 
   prometheus:
     image: prom/prometheus:v3.16.0       # pinned (was :latest)
@@ -111,4 +108,4 @@ services:
 volumes:
   pgdata:
   temporaldata:
-  miniodata:
+  seaweedfsdata:

@@ -15,7 +15,8 @@ must be re-checked when image tags are pinned.
 | Prometheus | Apache-2.0 | permissive | |
 | OpenBao | MPL-2.0 | weak copyleft (file-level) | |
 | Drools (Apache KIE) | Apache-2.0 | permissive | project is an Apache Incubator podling |
-| **MinIO** | **AGPL-3.0** | **strong copyleft** | Design draft listed it without a licence. Fine for an internal tool; take legal advice before offering it as a service. Candidate replacement: SeaweedFS (Apache-2.0 per my knowledge, NOT verified). |
+| SeaweedFS | Apache-2.0 | permissive | Verified 2026-12-10 on the official repo page (ADR 0002). Replaces MinIO. Image `chrislusf/seaweedfs:4.57`: licence assumed same as the repo. |
+| ~~MinIO~~ | AGPL-3.0 | strong copyleft | Dropped 2026-12-10: upstream repo archived 2026-04-25, no longer maintained, images gone from Docker Hub. |
 | **Grafana** | **AGPL-3.0** | **strong copyleft** | Same consideration. Candidate: Apache Superset (not verified). |
 | pydantic, fastapi, pyyaml, pytest, temporalio | MIT | permissive | pip metadata |
 | httpx, uvicorn | BSD-3-Clause | permissive | pip metadata |

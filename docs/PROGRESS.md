@@ -14,8 +14,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 ## Waiting on the owner
 - Two or three real sample circulars and the target regulator (needed by P4, P5)
 - Which cloud LLM provider, with a zero-retention enterprise endpoint in an approved region? (P3.1)
-- Object store: MinIO is archived upstream and its images are gone from Docker Hub. Choose from the options in
-  `docs/adr/0002-object-store.md` (Proposed; recommends SeaweedFS). Needed by P2.3, not by `make up`.
+- Object store: decided 2026-12-10, SeaweedFS (ADR 0002 Accepted); compose service is pinned to `4.57` but NOT RUN
+  (no Docker). Verify on a Docker machine with the P0.4 commands plus `--profile objectstore`. S3 auth: P2.3.
 - Before P8: run the P0.4 commands on a machine with Docker (waived 2026-12-10, gate item of P7).
 - Add the PostgreSQL + pgvector lines to the environment setup script (P1.2); see the session reply of 2026-12-10.
 
