@@ -5,11 +5,14 @@ Plan and build guide: `docs/BUILD_PLAN.md`. Spec: `docs/MASTER_CONTEXT.md` (sect
 Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
-- **Phase:** P0 Setup. **Gate re-review 2026-12-10: GO** with the owner's P0.4 waiver (details in Notes, "P0 gate
-  re-review"). Tag `phase-0-done` is suggested, NOT yet created: waiting for the owner's approval.
-- **Next task:** owner approves the tag, then P1.1 (`services/contracts`). The object-store choice (ADR 0002,
-  Proposed) is not needed until P2.3.
-- **Acceptance:** P0 gate met: 148 tests pass incl. the 3 workflow tests, CI green, P0.4 waived until before P8.
+- **Phase:** P1 Contracts and data layer. P0 closed 2026-12-10 (gate GO, P0.4 waived until before P8). Tag
+  `phase-0-done` approved by the owner and created LOCALLY at `9f48ff5`; it is not pushed (the permissions allow only
+  `git push origin HEAD:main`): run `git push origin phase-0-done` yourself.
+- **Next task:** P1.2 PostgreSQL schema + Alembic migrations (section 12 tables). Needs Alembic and a Postgres
+  driver (psycopg or similar): run `/decision` first. Postgres 16 + pgvector 0.6.0 run natively in the web VM once the
+  setup-script lines are in the environment (see Waiting on the owner).
+- **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
+  contract tests pass for fakes and real. P1.1 supplies the fake side of the contract tests.
 
 ## Waiting on the owner
 - Two or three real sample circulars and the target regulator (needed by P4, P5)
@@ -17,7 +20,12 @@ Evidence rule: a task is ticked only with the command that proved it.
 - Object store: decided 2026-12-10, SeaweedFS (ADR 0002 Accepted); compose service is pinned to `4.57` but NOT RUN
   (no Docker). Verify on a Docker machine with the P0.4 commands plus `--profile objectstore`. S3 auth: P2.3.
 - Before P8: run the P0.4 commands on a machine with Docker (waived 2026-12-10, gate item of P7).
-- Add the PostgreSQL + pgvector lines to the environment setup script (P1.2); see the session reply of 2026-12-10.
+- Add the PostgreSQL + pgvector lines to the environment setup script (P1.2): `apt-get install -y postgresql-16
+  postgresql-16-pgvector`, start the cluster with `pg_ctlcluster 16 main start`, create role/db `regengine` and
+  `CREATE EXTENSION vector` (tested by hand in the VM on 2026-12-10; the script as a whole was not run).
+- Push the local tag: `git push origin phase-0-done`.
+- Guardian should-fix items from the P0 review still open: `CLAUDE.md` push-rule loophole, the compose-config claim
+  re-check, `.gitignore` for `.env.*`.
 
 ## Phases and tasks
 
@@ -49,7 +57,14 @@ Evidence rule: a task is ticked only with the command that proved it.
   (run 48358697363). Left for GO: stack healthy (P0.4 on a Docker machine) or an explicit waiver. See Notes.
 
 ### P1 Contracts and data layer (spec 12, 27)
-- [ ] P1.1 `services/contracts`: ids, errors, shared models, protocols (27.1 to 27.6), with fakes
+- [x] P1.1 `services/contracts`: ids, errors, shared models, protocols (27.1 to 27.6), with fakes
+  Evidence (2026-12-10, web VM, Python 3.12.3): `make test-fast` -> `267 passed, 15 deselected` (was 133);
+  `ruff check .` clean; `make check-schemas` up to date (31 new `schemas/contract_*.schema.json`);
+  `make compose-lint` ok. New tests: `tests/unit/test_contracts_*.py` and `tests/contracts/` (ICD-1 suite run
+  against `InMemoryRegistry`). Mutation check: 8 deliberate weakenings of the fake (grounding off, immutability off,
+  self-approval allowed, receipt hash unchecked, labels can drop, approve-only unchecked, decision hash unchecked,
+  impact pin off) were each caught by a failing test. `make test` (slow) not re-run: nothing under `services/rules`
+  changed. Fakes exist only for `Registry` and `AuditLog`; other protocols are signatures.
 - [ ] P1.2 PostgreSQL schema + Alembic migrations for section 12 tables
 - [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
 - [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
@@ -181,6 +196,19 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
   contents: read` and a timeout on each job. Docs aligned to straight-to-main.
   Still open: `persist-credentials: false` on checkout, a dependency lock file, digest pins, more healthchecks.
 
+### P1.1 notes (2026-12-10)
+- Sub-structures not given field-by-field in 27.3 were designed here: `ApplicabilityReason`, `FireDelta`,
+  `SegmentStat`, `MaskedAlert`, `CaseInfo`, `RuleGateInfo`, `Actor`, `Lineage`, `ApprovalClaims`, `RolloutStage`,
+  `CircularRef`, `ChatResult`. Registry protocol adds `get_approval_pack`, and `put_*` take `case_id` where the
+  spec was silent. Fields can change before P1.2 builds tables on them.
+- Beyond the spec, enforced in the fake and required of the real Registry: labels never go down; the author of a rule
+  cannot record an `approve` for it; a deployment needs an `approve` for the same rule hash.
+- `AuditEvent.detail` rejects keys like `text`, `prompt`, `token`, strings over 512 chars and floats. `action` must
+  be in the ICD-8 list or start with `stage.`.
+- `ApprovalToken.token` is a `SecretStr`: JSON dumps are masked, so transport needs `get_secret_value()` explicitly.
+- Floats: only `MonitorResult.metrics`. Queue names kept as frozen in 27.5 (`agents-gpu` despite ADR 0001).
+- `Clause`, `Circular`, `Obligation`, `Label` stay in `services/registry` and are re-exported, not moved.
+
 ### P0 gate re-review (2026-12-10): GO (with waiver)
 | Gate item | Result | Evidence |
 |---|---|---|
@@ -230,6 +258,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-10 | P1.1 contracts | 4 commits; `make test-fast` 267 passed, ruff clean, schemas current; 8 of 8 mutations caught. Guardian review: see commit message of the handoff. |
 | 2026-12-10 | P0 gate re-review, MinIO decision, Postgres plan | GO with the P0.4 waiver; 148 tests (145 + 3 workflow), CI green on `232f197`. ADR 0002 drafted (Proposed). Postgres 16 + `postgresql-16-pgvector` 0.6.0 installed and tested natively in the VM. Nothing pushed. |
 | 2026-12-09 | Web workflow adaptation (docs) | `44a01b4`: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. On `main` since `0767262`. |
 | 2026-12-09 | P0.3 | Passed: 3 workflow tests ran. First try skipped (proxy 403 on `temporal.download`); host then allowed. |
