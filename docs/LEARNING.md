@@ -145,3 +145,18 @@ client-side without a network call.
    502 means providers were down; later they may be up.
 2. Why must the client send artefact names instead of a data class? The agent could claim "public" for restricted
    text; the gateway computes the class itself from the registry's labels.
+
+## P3.6 Parity harness skeleton (2026-12-10)
+**What and why.** ADR 0001 makes models replaceable, so we need a repeatable way to say "family B answers this task set as
+well as family A" before switching (spec 9). The harness runs the same cases against each model family through the
+`GatewayClient` (so policy and audit still apply) and writes a report.
+**Alternatives.** Calling providers directly would bypass the gateway's policy and audit; rejected. A pinned-model header
+would need a gateway change; instead `exclude_families` already exists, so "all families but F" aims at F.
+**Plan and result.** `services/evaluation/parity.py`: `ParityCase` (task, input artefacts, messages, a pure check),
+`run_parity`, `ParityReport` (summary, disagreements, JSON, Markdown, hash without latency). Reports hold ids, verdicts,
+error class names and output hashes, never prompt or answer text. A case over RESTRICTED data shows `PolicyViolation` for
+every family: that is the right "result", not a harness error. Real model calls come with P3.4.
+**Teach-back.**
+1. Why does the report hash exclude latency? So two runs that behave the same compare equal; latency is noise.
+2. Why record an error as a verdict instead of raising? One unavailable model must not hide how the other did, and the
+   error class (policy vs transient) is itself a finding.

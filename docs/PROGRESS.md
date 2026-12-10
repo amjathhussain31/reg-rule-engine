@@ -229,7 +229,11 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   Not run against a real provider (P3.4).
 - [ ] P3.4 Wire the cloud provider end to end (real calls for both tiers); key only in `.env`
 - [ ] P3.5 OpenTelemetry metrics and traces on the gateway
-- [ ] P3.6 Parity harness skeleton (runs a task set against each model, writes a report)
+  **SKIPPED, needs the owner:** adds `opentelemetry-api`/`-sdk` (new dependency, Apache-2.0: please approve), or choose a
+  dependency-free alternative (JSON metrics at `/metrics`). Not started.
+- [x] P3.6 Parity harness skeleton (runs a task set against each model, writes a report)
+  Evidence (2026-12-10): `pytest tests/unit/test_parity.py` -> 8 passed (fake client, and the real gateway app in-process with fake
+  adapters). Report = hashes, verdicts, error classes, never text; hash ignores latency. No mutation check yet (skeleton).
 - **Gate:** existing 24 policy tests green plus new mutation tests; real calls on both tiers audited; restricted data still denied
 
 ### P4 Ingestion and retrieval (spec 4.4, 7) - needs sample circulars
