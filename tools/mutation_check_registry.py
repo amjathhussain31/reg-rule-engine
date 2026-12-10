@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 TARGET = Path("services/contracts/fakes/registry.py")
+SUPPORT = Path("services/contracts/registry_support.py")  # helpers shared with the PostgreSQL registry
 AUTHOR_CHECK = '_identity(decision.approver) == _identity(entry["author"])'
 
 MUTATIONS = [
@@ -33,9 +34,9 @@ MUTATIONS = [
      '[])\n        return RuleRef(rule_id=key[0]'),
     ("late impact->pack edge dropped", "self._link(pack_id, report.id)", "pass"),
     ("pack may list unknown impacts", "if impact_id not in self._impacts:", "if False:"),
-    ("no re-validation", "return model.model_validate(obj.model_dump(warnings=False))", "return obj"),
+    ("no re-validation", "return model.model_validate(obj.model_dump(warnings=False))", "return obj", SUPPORT),
     ("approval ignores the rule's case", 'entry["case_id"] != case_id', "False"),
-    ("identity not normalised", 'unicodedata.normalize("NFKC", name)', "name"),
+    ("identity not normalised", 'unicodedata.normalize("NFKC", name)', "name", SUPPORT),
     ("blank author allowed", "if not _identity(author):", "if False:"),
     ("clause id can be taken over", "if c.id in self._clauses:", "if False:"),
     ("clause may claim another circular", "if c.circular_id != circular.id:", "if False:"),
@@ -47,23 +48,27 @@ MUTATIONS = [
 
 
 def main() -> int:
-    original = TARGET.read_text()
+    originals = {p: p.read_text() for p in (TARGET, SUPPORT)}
     survived = []
     try:
-        for name, old, new in MUTATIONS:
+        for name, old, new, *rest in MUTATIONS:
+            path = rest[0] if rest else TARGET
+            original = originals[path]
             if original.count(old) != 1:
                 print(f"STALE    {name}: pattern not found exactly once; update this script")
                 survived.append(name)
                 continue
-            TARGET.write_text(original.replace(old, new))
-            run = subprocess.run([sys.executable, "-m", "pytest", "tests/contracts", "-q", "-x"],
+            path.write_text(original.replace(old, new))
+            run = subprocess.run([sys.executable, "-m", "pytest", "tests/contracts", "-q", "-x", "-k", "fake"],
                                  capture_output=True, text=True)
+            path.write_text(original)
             caught = run.returncode != 0
             print(("CAUGHT   " if caught else "SURVIVED ") + name)
             if not caught:
                 survived.append(name)
     finally:
-        TARGET.write_text(original)
+        for p, text in originals.items():
+            p.write_text(text)
     print(f"{len(MUTATIONS) - len(survived)}/{len(MUTATIONS)} caught")
     return 1 if survived else 0
 

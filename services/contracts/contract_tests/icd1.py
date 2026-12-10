@@ -526,7 +526,8 @@ class Icd1Suite:
         registry.put_circular(make_circular())
         registry.put_obligations("case-1", [make_obligation()])
         r3 = registry.put_rule_version(make_rule(), "case-1", "agent")
-        r1 = registry.put_rule_version(make_rule(version=1, status="approved"), "case-1", "agent")
+        r1 = registry.put_rule_version(make_rule(version=1, status="approved", rationale="An earlier wording."),
+                                       "case-1", "agent")
         other = make_rule(id="AML-STR-002", version=1)
         other["action"] = {"type": "raise_alert", "queue": "STR", "severity": "high"}
         r_other = registry.put_rule_version(other, "case-1", "agent")
@@ -543,3 +544,48 @@ class Icd1Suite:
             registry.put_circular(c.model_copy(update={"clauses": [*c.clauses, twin]}))
         with pytest.raises(errors.NotFound):  # nothing was stored
             registry.get_circular(CIRCULAR_ID)
+
+    # -- P1.3: behaviour the real database forces on every implementation --
+    def test_a_raised_label_is_shown_on_read_and_an_identical_re_put_is_still_idempotent(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        registry.set_label(f"circular:{CIRCULAR_ID}", Label.INTERNAL)
+        registry.set_label("obligation:OBL-0142", Label.RESTRICTED)
+        assert registry.get_circular(CIRCULAR_ID).label == Label.INTERNAL
+        assert registry.get_obligations(["OBL-0142"])[0].label == Label.RESTRICTED
+        registry.put_circular(make_circular())  # same content as first put: not a conflict
+        registry.put_obligations("case-1", [make_obligation()])
+        assert registry.get_circular(CIRCULAR_ID).label == Label.INTERNAL  # labels never go down
+
+    def test_clauses_come_back_ordered_by_id(self, registry):
+        c = make_circular()
+        later = Clause(id=f"{CIRCULAR_ID}/9", circular_id=CIRCULAR_ID, path=["9"], text="Last.")
+        first = Clause(id=f"{CIRCULAR_ID}/1", circular_id=CIRCULAR_ID, path=["1"], text="First.")
+        registry.put_circular(c.model_copy(update={"clauses": [later, *c.clauses, first]}))
+        got = registry.get_circular(CIRCULAR_ID)
+        assert [x.id for x in got.clauses] == sorted(x.id for x in got.clauses)
+        assert len(got.clauses) == 3
+
+    @pytest.mark.parametrize("bad", [{"x": 1.5}, {"x": [0.1]}, {"x": {"y": 2.0}}])
+    def test_free_form_obligation_fields_refuse_floats(self, registry, bad):
+        registry.put_circular(make_circular())
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_obligations("case-1", [make_obligation(condition=bad)])
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_obligations("case-1", [make_obligation(extraction=bad)])
+
+    def test_a_rule_id_stays_in_the_case_that_first_stored_it(self, registry):
+        registry.put_case(CaseInfo(id="case-2", requested_by="r", author="a"))
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        registry.put_rule_version(make_rule(), "case-1", "agent")
+        with pytest.raises(errors.Conflict):
+            registry.put_rule_version(make_rule(version=4, rationale="Changed."), "case-2", "agent")
+        registry.put_rule_version(make_rule(version=4, rationale="Changed."), "case-1", "agent")  # same case is fine
+
+    def test_a_new_version_with_identical_content_is_refused(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        registry.put_rule_version(make_rule(), "case-1", "agent")
+        with pytest.raises(errors.Conflict):  # the hash ignores version and status, so this would be a second row
+            registry.put_rule_version(make_rule(version=4), "case-1", "agent")  # for one hash

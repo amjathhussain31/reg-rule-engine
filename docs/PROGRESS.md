@@ -78,7 +78,21 @@ Evidence rule: a task is ticked only with the command that proved it.
   **Step 1 done (2026-12-10, not the task):** protocol + fake + ICD-1 suite now have `put_case`/`get_case` (rules,
   mappings and impact reports need an existing case, as the Postgres foreign keys do), `list_rules(rule_id, status,
   queue)`, and duplicate clause ids in one circular are refused; `LocalRuleService` reads the latest version of every
-  other rule from the registry itself. Left: Postgres implementation (steps 2 to 7 of the plan), the snapshot pin,
+  other rule from the registry itself. **Core Postgres Registry built (2026-12-10):** `services/registry/postgres.py` (`PostgresRegistry`), same
+  `Icd1Suite` as the fake (`tests/contracts`, parametrised `fake` and `postgres`), `tests/db/test_pg_registry.py`,
+  `tools/mutation_check_pg_registry.py` (full run NOT finished at push time: 8 of 33 mutations had run, 7 caught and 1
+  survived because the database's UNIQUE constraint gives the same Conflict, an equivalent mutant; rerun it). Evidence:
+  `DATABASE_URL=... REGENGINE_REQUIRE_DB=1 pytest tests/contracts tests/db` -> 205 passed; `make test-fast` -> 525
+  passed, 131 skipped (DB tests); fake mutation check 28/28. Full `make test` NOT re-run after this change. Not yet done: the snapshot pin and the guardian S1 to S3 items, the guardian
+  and security reviews of the Postgres code, the privilege separation (P1.2 item 2). Behaviour the database forced on
+  BOTH implementations (owner to confirm): (1) a rule id lives in ONE case (`rule.case_id` is unique per rule id, a
+  guardian fix of P1.2), so a later case cannot add a version of an existing rule: if amendments across cases must be
+  possible the schema needs a change; (2) a new version with content identical to a stored one is refused (the hash
+  ignores version and status and is UNIQUE); (3) clauses of a circular come back ordered by clause id; (4) reads of a
+  circular or obligation show the current own label, and a re-put ignores the label (it can only have gone up);
+  (5) free-form obligation fields (`condition`, `extraction`) refuse floats and Decimals (SchemaFailure), so jsonb
+  cannot change a value; (6) lineage lists are sorted by id.
+  Left: the snapshot pin,
   the other review-4 items (clause `clause:` prefix is done; audit key and int limits, `Decimal("-0")`, pack lineage
   completeness are not).
   Also needed (found in P2.2): the `Registry` protocol has no "list rules" method (live and draft rules by queue or

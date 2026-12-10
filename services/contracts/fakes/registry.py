@@ -13,11 +13,7 @@
 from __future__ import annotations
 
 import copy
-import unicodedata
-import uuid
 from collections.abc import Sequence
-
-from pydantic import BaseModel
 
 from services.contracts import errors
 from services.contracts.models import (
@@ -30,34 +26,15 @@ from services.contracts.models import (
     Receipt,
     RuleRef,
 )
+from services.contracts.registry_support import assert_plain_json
+from services.contracts.registry_support import checked as _checked
+from services.contracts.registry_support import identity as _identity
+from services.contracts.registry_support import key_of as _key
+from services.contracts.registry_support import uuid5 as _uuid5
 from services.registry.labels import Label
 from services.registry.models import Circular, Clause, GroundingError, Obligation, check_grounding
 from services.rules.dsl.canonical import rule_hash
 from services.rules.dsl.schema import validate_rule
-
-
-def _key(kind: str, value: str) -> str:
-    """Accept both `OBL-1` and `obligation:OBL-1`."""
-    prefix = kind + ":"
-    return value[len(prefix):] if value.startswith(prefix) else value
-
-
-def _identity(name: str) -> str:
-    """Compare identities robustly: NFKC (full-width forms), no whitespace or invisible format characters, casefold."""
-    folded = unicodedata.normalize("NFKC", name)
-    return "".join(c for c in folded if not c.isspace() and unicodedata.category(c) not in ("Cf", "Cc")).casefold()
-
-
-def _uuid5(*parts: str) -> str:
-    return str(uuid.uuid5(uuid.NAMESPACE_URL, "|".join(parts)))
-
-
-def _checked[M: BaseModel](model: type[M], obj: M) -> M:
-    """Re-validate an incoming object (nested dicts can be edited after validation; model_copy skips validation)."""
-    try:
-        return model.model_validate(obj.model_dump(warnings=False))
-    except (ValueError, TypeError, AttributeError) as e:
-        raise errors.SchemaFailure(f"{model.__name__} failed re-validation on the way in") from e
 
 
 class InMemoryRegistry:
@@ -128,9 +105,11 @@ class InMemoryRegistry:
     # ---- circulars and clauses ----
     def put_circular(self, circular: Circular) -> None:
         circular = _checked(Circular, circular)
+        circular = circular.model_copy(update={"clauses": sorted(circular.clauses, key=lambda c: c.id)})  # order by id
         existing = self._circulars.get(circular.id)
         if existing is not None:
-            if existing != circular:
+            # the label is not compared: it can only have gone up since the first put (reads show the current one)
+            if existing.model_copy(update={"label": circular.label}) != circular:
                 raise errors.Conflict(f"circular {circular.id} already stored with different content")
             return
         seen: set[str] = set()
@@ -149,10 +128,12 @@ class InMemoryRegistry:
             self._register(f"clause:{c.id}", Label.PUBLIC, [f"circular:{circular.id}"])
 
     def get_circular(self, circular_id: str) -> Circular:
+        key = _key("circular", circular_id)
         try:
-            return self._circulars[_key("circular", circular_id)].model_copy(deep=True)
+            stored = self._circulars[key]
         except KeyError:
             raise errors.NotFound(f"circular {circular_id}") from None
+        return stored.model_copy(deep=True, update={"label": self._own[f"circular:{key}"]})
 
     def get_clause(self, clause_id: str) -> Clause:
         try:
@@ -165,13 +146,15 @@ class InMemoryRegistry:
         staged: dict[str, Obligation] = {}
         for raw in items:  # validate everything first: all-or-nothing
             ob = _checked(Obligation, raw)
+            assert_plain_json(ob.condition, "obligation condition")
+            assert_plain_json(ob.extraction, "obligation extraction")
             clause = self.get_clause(ob.clause_id)
             try:
                 check_grounding(ob, clause)
             except GroundingError as e:
                 raise errors.GroundingFailure(str(e)) from e
             for known in (self._obligations.get(ob.id), staged.get(ob.id)):
-                if known is not None and known != ob:
+                if known is not None and known.model_copy(update={"label": ob.label}) != ob:  # label: see put_circular
                     raise errors.Conflict(f"obligation {ob.id} already stored with different content")
             staged[ob.id] = ob
         out = []
@@ -184,10 +167,10 @@ class InMemoryRegistry:
     def get_obligations(self, ids_: Sequence[str]) -> list[Obligation]:
         out = []
         for i in ids_:
-            try:
-                out.append(self._obligations[_key("obligation", i)].model_copy(deep=True))
-            except KeyError:
-                raise errors.NotFound(f"obligation {i}") from None
+            key = _key("obligation", i)
+            if key not in self._obligations:
+                raise errors.NotFound(f"obligation {i}")
+            out.append(self._obligations[key].model_copy(deep=True, update={"label": self._own[f"obligation:{key}"]}))
         return out
 
     # ---- mappings ----
@@ -235,11 +218,17 @@ class InMemoryRegistry:
             raise errors.SchemaFailure(f"rule failed validation: {type(e).__name__}") from e
         h = rule_hash(compiled)
         key = (compiled.rule.id, compiled.rule.version)
+        for (rid, _v), other in self._rules.items():  # a rule id lives in one case (the database enforces it too)
+            if rid == key[0] and other["case_id"] != case_id:
+                raise errors.Conflict(f"rule {rid} already belongs to case {other['case_id']}")
         existing = self._rules.get(key)
         if existing is not None:
             if existing["hash"] != h:
                 raise errors.Conflict(f"rule {key[0]}@{key[1]} is immutable; content differs")
             return RuleRef(rule_id=key[0], version=key[1], rule_hash=h)  # idempotent; stored row is untouched
+        for (rid, v), other in self._rules.items():  # the hash ignores version and status: a new version must differ
+            if other["hash"] == h:
+                raise errors.Conflict(f"identical content is already stored as {rid}@{v}")
         self._rules[key] = {"rule": copy.deepcopy(rule), "hash": h, "author": author, "case_id": case_id}
         okey = _key("obligation", compiled.rule.provenance.obligation)
         # At least INTERNAL; derives from its source obligation even if that is stored later.
@@ -365,11 +354,11 @@ class InMemoryRegistry:
         okey = _key("obligation", prov.get("obligation", ""))
         obligations = [f"obligation:{okey}"] if okey in self._obligations else []
         clauses = [f"clause:{self._obligations[okey].clause_id}"] if obligations else []
-        mappings = [m for m in self._mappings.values() if rule_artifact in m.rule_ids]
+        mappings = sorted((m for m in self._mappings.values() if rule_artifact in m.rule_ids), key=lambda m: m.id)
         policy_ids = list(dict.fromkeys(p for m in mappings for p in m.policy_clause_ids))
-        impacts = [i for i, r in self._impacts.items() if r.rule_hash == ref.rule_hash]
-        approvals = [a for a, v in self._approvals.items() if v["ref"] == ref]
-        deployments = [d for d, v in self._deployments.items() if v["approval_id"] in approvals]
+        impacts = sorted(i for i, r in self._impacts.items() if r.rule_hash == ref.rule_hash)
+        approvals = sorted(a for a, v in self._approvals.items() if v["ref"] == ref)
+        deployments = sorted(d for d, v in self._deployments.items() if v["approval_id"] in approvals)
         return Lineage(rule=ref, clauses=clauses, obligations=obligations, policy_clause_ids=policy_ids,
                        mappings=[m.id for m in mappings], impacts=impacts, approvals=approvals,
                        deployments=deployments)
