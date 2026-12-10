@@ -2,19 +2,14 @@
   "additionalProperties": false,
   "properties": {
     "current_rule_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
       "title": "Current Rule Hash",
       "type": "string"
     },
     "fire_rate_delta": {
-      "anyOf": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "title": "Fire Rate Delta"
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+      "title": "Fire Rate Delta",
+      "type": "string"
     },
     "fires_delta": {
       "title": "Fires Delta",

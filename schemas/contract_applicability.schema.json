@@ -4,21 +4,14 @@
       "additionalProperties": false,
       "properties": {
         "clause_id": {
+          "pattern": "^clause:\\S+$",
           "title": "Clause Id",
           "type": "string"
         },
         "confidence": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "ge": 0,
-          "le": 1,
-          "title": "Confidence"
+          "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+          "title": "Confidence",
+          "type": "string"
         },
         "profile_fields_used": {
           "items": {
@@ -39,6 +32,7 @@
   "additionalProperties": false,
   "properties": {
     "circular_id": {
+      "pattern": "^circular:\\S+$",
       "title": "Circular Id",
       "type": "string"
     },

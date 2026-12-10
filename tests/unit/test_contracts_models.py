@@ -197,3 +197,72 @@ def test_gate_result_and_label_values():
         m.GateResult.model_validate({**SAMPLES["GateResult"], "risk_tier": "extreme"})
     with pytest.raises(ValidationError):
         m.ImpactReport.model_validate({**SAMPLES["ImpactReport"], "label": "SECRET"})
+
+
+# ---- review fixes: audit guard, frozen models, floats in free-form dicts, honest JSON Schemas ----
+
+@pytest.mark.parametrize("key", [
+    "apiKey", "api-key", "access_token", "private_key", "Authorization_header", "bearer", "span_text", "clause_text",
+    "body", "Prompt", "document", "message",
+])
+def test_audit_detail_rejects_sensitive_key_variants(key):
+    with pytest.raises(ValidationError):
+        m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": {key: "x"}})
+
+
+@pytest.mark.parametrize("key", ["decision", "rule_id", "item_count", "content_hash", "span_hash", "clause_id"])
+def test_audit_detail_allows_ordinary_keys(key):
+    m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": {key: "ok"}})
+
+
+@pytest.mark.parametrize("detail", [
+    {"blob": b"x" * 10_000},
+    {"pair": (0.5,)},
+    {"nested": {"deep": [{"f": 0.1}]}},
+    {"items": {"a", "b"}},
+])
+def test_audit_detail_rejects_bytes_floats_in_tuples_and_sets(detail):
+    with pytest.raises(ValidationError):
+        m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": detail})
+
+
+def test_models_are_frozen():
+    ref = m.RuleRef.model_validate(REF)
+    with pytest.raises(ValidationError):
+        ref.rule_hash = "garbage"
+    with pytest.raises(ValidationError):
+        m.AuditEvent.model_validate(SAMPLES["AuditEvent"]).actor = "someone-else"
+
+
+def test_audit_log_revalidates_so_tampered_events_are_refused():
+    from services.contracts.fakes.audit import InMemoryAuditLog
+
+    ev = m.AuditEvent.model_validate(SAMPLES["AuditEvent"])
+    ev.detail["prompt"] = "secret prompt"  # the dict itself is still mutable after validation
+    with pytest.raises(ValidationError):
+        InMemoryAuditLog().append(ev)
+
+
+@pytest.mark.parametrize("model, path", [
+    ("GateInput", ("rule", "risk_inputs")), ("GateInput", ("impact_summary",)),
+    ("ApprovalPack", ("impact_summary",)),
+])
+def test_floats_are_rejected_in_free_form_money_dicts(model, path):
+    data = json.loads(json.dumps(SAMPLES[model]))
+    target = data
+    for p in path[:-1]:
+        target = target[p]
+    target[path[-1]] = {"amount": 1000000.01}
+    with pytest.raises(ValidationError):
+        m.SHARED_MODELS[model].model_validate(data)
+    target[path[-1]] = {"amount": "1000000.01"}
+    m.SHARED_MODELS[model].model_validate(data)
+
+
+def test_json_schemas_describe_what_the_models_accept():
+    """Decimals are strings and ids/hashes carry patterns, independent of the installed pydantic version."""
+    schema = m.ImpactReport.model_json_schema()
+    assert schema["properties"]["fire_rate"]["type"] == "string"
+    assert schema["properties"]["result_hash"]["pattern"] == "^sha256:[0-9a-f]{64}$"
+    assert schema["properties"]["id"]["pattern"].startswith("^impact:")
+    assert m.PolicyHit.model_json_schema()["properties"]["score"]["type"] == "string"

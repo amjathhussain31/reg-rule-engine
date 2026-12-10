@@ -35,6 +35,11 @@ def _key(kind: str, value: str) -> str:
     return value[len(prefix):] if value.startswith(prefix) else value
 
 
+def _identity(name: str) -> str:
+    """Identities compare case-insensitively and ignore surrounding whitespace."""
+    return name.strip().casefold()
+
+
 def _uuid5(*parts: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "|".join(parts)))
 
@@ -51,6 +56,7 @@ class InMemoryRegistry:
         self._approvals: dict[str, dict] = {}
         self._deployments: dict[str, dict] = {}
         self._labels: dict[str, Label] = {}
+        self._seq = 0
 
     # ---- labels ----
     def _raise_label(self, artifact_id: str, label: Label) -> None:
@@ -131,7 +137,11 @@ class InMemoryRegistry:
         if existing is not None and existing != mapping:
             raise errors.Conflict(f"mapping {mapping.id} already stored with different content")
         self._mappings[mapping.id] = mapping.model_copy(deep=True)
-        self._raise_label(mapping.id, max(label, self.label_of(f"obligation:{okey}")))
+        floor = Label.INTERNAL if mapping.policy_clause_ids else Label.PUBLIC  # policies are internal documents
+        self._raise_label(mapping.id, max(label, floor, self.label_of(f"obligation:{okey}")))
+        for rule_artifact in mapping.rule_ids:  # a rule derived from this mapping can never be below it
+            if rule_artifact in self._labels:
+                self._raise_label(rule_artifact, self._labels[mapping.id])
         return mapping.id
 
     def get_mappings(self, ids_: Sequence[str]) -> list[Mapping]:
@@ -165,7 +175,13 @@ class InMemoryRegistry:
                 raise errors.Conflict(f"rule {key[0]}@{key[1]} is immutable; content differs")
             return RuleRef(rule_id=key[0], version=key[1], rule_hash=h)  # idempotent; stored row is untouched
         self._rules[key] = {"rule": copy.deepcopy(rule), "hash": h, "author": author, "case_id": case_id}
-        self._raise_label(f"rule:{key[0]}@{key[1]}", Label.INTERNAL)
+        rule_artifact = f"rule:{key[0]}@{key[1]}"
+        inputs = [Label.INTERNAL]  # a rule is at least INTERNAL, and inherits from its inputs (5.1)
+        okey = _key("obligation", compiled.rule.provenance.obligation)
+        if okey in self._obligations:
+            inputs.append(self.label_of(f"obligation:{okey}"))
+        inputs += [self._labels[m.id] for m in self._mappings.values() if rule_artifact in m.rule_ids]
+        self._raise_label(rule_artifact, max(inputs))
         return RuleRef(rule_id=key[0], version=key[1], rule_hash=h)
 
     def get_rule_version(self, ref: RuleRef) -> dict:
@@ -193,8 +209,13 @@ class InMemoryRegistry:
     # ---- approval packs ----
     def put_approval_pack(self, pack: ApprovalPack) -> str:
         self._rule_entry(pack.rule)
+        existing = self._packs.get(pack.id)
+        if existing is not None and existing != pack:
+            raise errors.Conflict(f"pack {pack.id} is what the approver reviews; it cannot be replaced")
         self._packs[pack.id] = pack.model_copy(deep=True)
-        self._raise_label(pack.id, pack.label)
+        inputs = [pack.label, self._labels[f"rule:{pack.rule.rule_id}@{pack.rule.version}"]]
+        inputs += [self._labels[i] for i in pack.lineage.impacts if i in self._labels]
+        self._raise_label(pack.id, max(inputs))
         return pack.id
 
     def get_approval_pack(self, pack_id: str) -> ApprovalPack:
@@ -208,11 +229,14 @@ class InMemoryRegistry:
         entry = self._rule_entry(ref)
         if decision.rule_hash != ref.rule_hash:
             raise errors.Conflict("the decision was made on a different rule hash")
-        if decision.decision == "approve" and decision.approver == entry["author"]:
+        if decision.decision == "approve" and _identity(decision.approver) == _identity(entry["author"]):
+            # Author only: the requester is unknown here. The requester check lives in the workflow and OPA (P7.1).
             raise errors.PolicyViolation("the author of a rule cannot approve it")
         aid = "approval:" + _uuid5(case_id, f"{ref.rule_id}@{ref.version}", ref.rule_hash, decision.approver,
                                    decision.decision)
-        self._approvals[aid] = {"case_id": case_id, "ref": ref, "decision": decision.model_copy(deep=True)}
+        self._seq += 1  # re-recording moves a decision to the front, so it counts as the latest
+        self._approvals[aid] = {"case_id": case_id, "ref": ref, "decision": decision.model_copy(deep=True),
+                                "seq": self._seq}
         self._raise_label(aid, Label.INTERNAL)
         return aid
 
@@ -220,10 +244,18 @@ class InMemoryRegistry:
         approval = self._approvals.get(approval_id)
         if approval is None:
             raise errors.NotFound(f"approval {approval_id}")
+        if approval["case_id"] != case_id:
+            raise errors.ApprovalInvalid("the approval belongs to a different case")
         if approval["decision"].decision != "approve":
             raise errors.ApprovalInvalid("the approval is not an approve decision")
         if receipt.rule_hash != approval["ref"].rule_hash:
             raise errors.ApprovalInvalid("the receipt is for a different rule hash than the approval")
+        if receipt.status not in ("PUBLISHED", "ACTIVE"):
+            raise errors.ApprovalInvalid(f"a {receipt.status} receipt is not a deployment")
+        newer = [a for a in self._approvals.values()
+                 if a["case_id"] == case_id and a["ref"] == approval["ref"] and a["seq"] > approval["seq"]]
+        if any(a["decision"].decision != "approve" for a in newer):
+            raise errors.ApprovalInvalid("a later decision on this rule overrides the approval")
         did = "deployment:" + _uuid5(case_id, approval_id, receipt.engine, receipt.artifact_id)
         self._deployments[did] = {"case_id": case_id, "approval_id": approval_id, "receipt": receipt}
         self._raise_label(did, Label.INTERNAL)

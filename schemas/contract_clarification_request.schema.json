@@ -13,6 +13,7 @@
     },
     "clause_ids": {
       "items": {
+        "pattern": "^clause:\\S+$",
         "type": "string"
       },
       "title": "Clause Ids",

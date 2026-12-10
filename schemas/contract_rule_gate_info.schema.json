@@ -4,6 +4,7 @@
       "additionalProperties": false,
       "properties": {
         "rule_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
           "title": "Rule Hash",
           "type": "string"
         },

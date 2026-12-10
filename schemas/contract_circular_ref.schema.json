@@ -2,6 +2,7 @@
   "additionalProperties": false,
   "properties": {
     "circular_id": {
+      "pattern": "^circular:\\S+$",
       "title": "Circular Id",
       "type": "string"
     },
@@ -11,6 +12,7 @@
       "type": "integer"
     },
     "content_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
       "title": "Content Hash",
       "type": "string"
     }

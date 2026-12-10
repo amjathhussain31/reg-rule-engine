@@ -25,21 +25,14 @@
       "type": "string"
     },
     "policy_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
       "title": "Policy Hash",
       "type": "string"
     },
     "score": {
-      "anyOf": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "ge": 0,
-      "le": 1,
-      "title": "Score"
+      "pattern": "^(0(\\.[0-9]+)?|1(\\.0+)?)$",
+      "title": "Score",
+      "type": "string"
     }
   },
   "required": [

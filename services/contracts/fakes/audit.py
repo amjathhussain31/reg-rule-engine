@@ -11,8 +11,10 @@ class InMemoryAuditLog:
         self._events: list[AuditEvent] = []
 
     def append(self, event: AuditEvent) -> str:
-        self._events.append(event.model_copy(deep=True))
-        return ids.sha256_of(event.model_dump_json())
+        # Re-validate: the nested `detail` dict can be edited after construction, which would skip the guard.
+        checked = AuditEvent.model_validate(event.model_dump())
+        self._events.append(checked)
+        return ids.sha256_of(checked.model_dump_json())
 
     @property
     def events(self) -> list[AuditEvent]:

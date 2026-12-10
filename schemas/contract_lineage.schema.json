@@ -4,6 +4,7 @@
       "additionalProperties": false,
       "properties": {
         "rule_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
           "title": "Rule Hash",
           "type": "string"
         },
@@ -39,6 +40,7 @@
     },
     "clauses": {
       "items": {
+        "pattern": "^clause:\\S+$",
         "type": "string"
       },
       "title": "Clauses",
@@ -53,6 +55,7 @@
     },
     "impacts": {
       "items": {
+        "pattern": "^impact:\\S+$",
         "type": "string"
       },
       "title": "Impacts",
@@ -60,6 +63,7 @@
     },
     "mappings": {
       "items": {
+        "pattern": "^mapping:\\S+$",
         "type": "string"
       },
       "title": "Mappings",
@@ -67,6 +71,7 @@
     },
     "obligations": {
       "items": {
+        "pattern": "^obligation:\\S+$",
         "type": "string"
       },
       "title": "Obligations",

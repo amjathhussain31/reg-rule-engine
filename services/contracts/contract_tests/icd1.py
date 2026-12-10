@@ -269,6 +269,80 @@ class Icd1Suite:
         did = registry.record_deployment("case-1", receipt, approved)
         assert ids.parse_id(did, kind="deployment")
 
+    # -- review fixes: packs are immutable, labels flow upward, approvals are case- and order-aware --
+    def make_pack(self, ref: RuleRef, label: str = "PUBLIC", impacts: tuple[str, ...] = (), **kw) -> ApprovalPack:
+        lineage = Lineage(rule=ref, impacts=list(impacts))
+        data = {"id": f"pack:{U3}", "case_id": "case-1", "rule": ref.model_dump(), "lineage": lineage.model_dump(),
+                "label": label}
+        data.update(kw)
+        return ApprovalPack.model_validate(data)
+
+    def test_an_approval_pack_cannot_be_replaced_under_the_same_id(self, registry):
+        ref = self.seed(registry)
+        pack = self.make_pack(ref)
+        registry.put_approval_pack(pack)
+        registry.put_approval_pack(pack)  # identical: idempotent
+        with pytest.raises(errors.Conflict):
+            registry.put_approval_pack(self.make_pack(ref, critic_findings=["swapped"]))
+        assert registry.get_approval_pack(pack.id).critic_findings == []
+
+    def test_a_pack_label_is_floored_by_its_rule_and_impacts(self, registry):
+        ref = self.seed(registry)
+        assert registry.label_of(registry.put_approval_pack(self.make_pack(ref, label="PUBLIC"))) >= Label.INTERNAL
+        rep = make_impact(ref.rule_hash, label="RESTRICTED")
+        registry.put_impact_report(rep, "case-1")
+        pid = registry.put_approval_pack(self.make_pack(ref, label="PUBLIC", impacts=(rep.id,), id=f"pack:{U1}"))
+        assert registry.label_of(pid) == Label.RESTRICTED
+
+    def test_a_rule_inherits_the_label_of_its_source_obligation(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation(label=Label.RESTRICTED)])
+        registry.put_rule_version(make_rule(), "case-1", "agent")
+        assert registry.label_of("rule:AML-CTR-001@3") == Label.RESTRICTED
+
+    def test_a_mapping_stored_later_raises_the_label_of_the_rule_it_lists(self, registry):
+        self.seed(registry)
+        registry.put_mapping("case-1", make_mapping(), label=Label.RESTRICTED)
+        assert registry.label_of("rule:AML-CTR-001@3") == Label.RESTRICTED
+
+    def test_a_mapping_that_cites_policies_is_at_least_internal(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])  # PUBLIC obligation
+        mid = registry.put_mapping("case-1", make_mapping(), label=Label.PUBLIC)
+        assert registry.label_of(mid) == Label.INTERNAL
+
+    def test_self_approval_check_ignores_case_and_whitespace(self, registry):
+        ref = self.seed(registry, author="agent")
+        with pytest.raises(errors.PolicyViolation):
+            registry.record_approval("case-1", ref, self.decision(ref, approver="  Agent "))
+
+    def receipt(self, ref: RuleRef, status: str = "PUBLISHED") -> Receipt:
+        return Receipt(engine="sandbox", artifact_id="art-1", rule_hash=ref.rule_hash, published_at=NOW,
+                       status=status)
+
+    def test_deployment_needs_a_published_receipt(self, registry):
+        ref = self.seed(registry)
+        aid = registry.record_approval("case-1", ref, self.decision(ref))
+        for bad in ("UNSUPPORTED", "FAILED", "INACTIVE"):
+            with pytest.raises(errors.ApprovalInvalid):
+                registry.record_deployment("case-1", self.receipt(ref, bad), aid)
+        registry.record_deployment("case-1", self.receipt(ref, "ACTIVE"), aid)
+
+    def test_an_approval_cannot_authorise_a_deployment_in_another_case(self, registry):
+        ref = self.seed(registry)
+        aid = registry.record_approval("case-1", ref, self.decision(ref))
+        with pytest.raises(errors.ApprovalInvalid):
+            registry.record_deployment("other-case", self.receipt(ref), aid)
+
+    def test_a_later_reject_voids_an_earlier_approve_until_it_is_approved_again(self, registry):
+        ref = self.seed(registry)
+        aid = registry.record_approval("case-1", ref, self.decision(ref, approver="checker"))
+        registry.record_approval("case-1", ref, self.decision(ref, approver="checker2", decision="reject"))
+        with pytest.raises(errors.ApprovalInvalid):
+            registry.record_deployment("case-1", self.receipt(ref), aid)
+        assert registry.record_approval("case-1", ref, self.decision(ref, approver="checker")) == aid  # re-approve
+        registry.record_deployment("case-1", self.receipt(ref), aid)
+
     # -- lineage: invariant 3 --
     def test_lineage_query_clause_to_deployment(self, registry):
         ref = self.seed(registry)

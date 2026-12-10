@@ -4,19 +4,14 @@
       "additionalProperties": false,
       "properties": {
         "current_rule_hash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
           "title": "Current Rule Hash",
           "type": "string"
         },
         "fire_rate_delta": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "title": "Fire Rate Delta"
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+          "title": "Fire Rate Delta",
+          "type": "string"
         },
         "fires_delta": {
           "title": "Fires Delta",
@@ -66,15 +61,9 @@
       "additionalProperties": false,
       "properties": {
         "fire_rate": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "title": "Fire Rate"
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+          "title": "Fire Rate",
+          "type": "string"
         },
         "fires": {
           "minimum": 0,
@@ -127,15 +116,9 @@
       "type": "string"
     },
     "fire_rate": {
-      "anyOf": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "title": "Fire Rate"
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+      "title": "Fire Rate",
+      "type": "string"
     },
     "fires": {
       "minimum": 0,
@@ -150,6 +133,7 @@
       "type": "array"
     },
     "id": {
+      "pattern": "^impact:\\S+$",
       "title": "Id",
       "type": "string"
     },
@@ -162,18 +146,22 @@
       "type": "integer"
     },
     "result_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
       "title": "Result Hash",
       "type": "string"
     },
     "rule_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
       "title": "Rule Hash",
       "type": "string"
     },
     "snapshot_hash": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
       "title": "Snapshot Hash",
       "type": "string"
     },
     "snapshot_id": {
+      "pattern": "^snapshot:\\S+$",
       "title": "Snapshot Id",
       "type": "string"
     },

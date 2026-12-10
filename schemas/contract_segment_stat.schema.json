@@ -2,15 +2,9 @@
   "additionalProperties": false,
   "properties": {
     "fire_rate": {
-      "anyOf": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "string"
-        }
-      ],
-      "title": "Fire Rate"
+      "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+      "title": "Fire Rate",
+      "type": "string"
     },
     "fires": {
       "minimum": 0,

@@ -1,0 +1,60 @@
+"""Mutation check for the in-memory Registry fake: weaken one rule at a time and confirm the ICD-1 suite fails.
+
+Run from the repo root: `python tools/mutation_check_registry.py`. It restores the file afterwards and exits
+non-zero if any weakened version still passes (a gap in the contract suite).
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+TARGET = Path("services/contracts/fakes/registry.py")
+AUTHOR_CHECK = '_identity(decision.approver) == _identity(entry["author"])'
+PACK_FLOOR = 'inputs = [pack.label, self._labels[f"rule:{pack.rule.rule_id}@{pack.rule.version}"]]'
+
+MUTATIONS = [
+    ("grounding off", "check_grounding(ob, clause)", "pass"),
+    ("rule immutability off", 'existing["hash"] != h', "False"),
+    ("self-approval allowed", AUTHOR_CHECK, "False"),
+    ("self-approval check case-sensitive", AUTHOR_CHECK, 'decision.approver == entry["author"]'),
+    ("receipt hash unchecked", 'receipt.rule_hash != approval["ref"].rule_hash', "False"),
+    ("labels can drop", "if label < current:", "if False:"),
+    ("deployment on non-approve", 'approval["decision"].decision != "approve"', "False"),
+    ("decision hash unchecked", "decision.rule_hash != ref.rule_hash", "False"),
+    ("impact pin off", "existing is not None and existing != report", "False"),
+    ("pack replace allowed", "existing is not None and existing != pack", "False"),
+    ("pack label floor off", PACK_FLOOR, "inputs = [pack.label]"),
+    ("rule ignores obligation label", 'inputs.append(self.label_of(f"obligation:{okey}"))', "pass"),
+    ("mapping does not raise rule label", "self._raise_label(rule_artifact, self._labels[mapping.id])", "pass"),
+    ("mapping policy floor off", "Label.INTERNAL if mapping.policy_clause_ids else Label.PUBLIC", "Label.PUBLIC"),
+    ("approval case check off", 'approval["case_id"] != case_id', "False"),
+    ("receipt status unchecked", 'receipt.status not in ("PUBLISHED", "ACTIVE")', "False"),
+    ("later reject ignored", 'any(a["decision"].decision != "approve" for a in newer)', "False"),
+]
+
+
+def main() -> int:
+    original = TARGET.read_text()
+    survived = []
+    try:
+        for name, old, new in MUTATIONS:
+            if original.count(old) != 1:
+                print(f"STALE    {name}: pattern not found exactly once; update this script")
+                survived.append(name)
+                continue
+            TARGET.write_text(original.replace(old, new))
+            run = subprocess.run([sys.executable, "-m", "pytest", "tests/contracts", "-q", "-x"],
+                                 capture_output=True, text=True)
+            caught = run.returncode != 0
+            print(("CAUGHT   " if caught else "SURVIVED ") + name)
+            if not caught:
+                survived.append(name)
+    finally:
+        TARGET.write_text(original)
+    print(f"{len(MUTATIONS) - len(survived)}/{len(MUTATIONS)} caught")
+    return 1 if survived else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -62,7 +62,10 @@ class Registry(Protocol):
     def get_approval_pack(self, pack_id: str) -> ApprovalPack: ...
 
     def record_approval(self, case_id: str, ref: RuleRef, decision: Decision) -> str:
-        """Records a decision and returns `approval:<uuid>`. The decision's rule_hash must equal `ref.rule_hash`."""
+        """Records a decision and returns `approval:<uuid>`. The decision's rule_hash must equal `ref.rule_hash`.
+
+        An `approve` by the rule's author (compared case-insensitively) raises PolicyViolation. The requester is
+        not known here: that check belongs to the workflow and OPA (P7.1)."""
         ...
 
     def record_deployment(self, case_id: str, receipt: Receipt, approval_id: str) -> str: ...

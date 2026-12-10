@@ -15,6 +15,7 @@
         },
         "clause_ids": {
           "items": {
+            "pattern": "^clause:\\S+$",
             "type": "string"
           },
           "title": "Clause Ids",
@@ -57,6 +58,7 @@
     },
     "obligation_ids": {
       "items": {
+        "pattern": "^obligation:\\S+$",
         "type": "string"
       },
       "title": "Obligation Ids",

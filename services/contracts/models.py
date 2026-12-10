@@ -7,6 +7,7 @@ re-exported here.
 """
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -19,6 +20,7 @@ from pydantic import (
     Field,
     PlainSerializer,
     SecretStr,
+    WithJsonSchema,
     model_validator,
 )
 
@@ -29,13 +31,16 @@ from . import ids
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # frozen: a validated contract object cannot be edited afterwards (nested dicts and lists are still mutable,
+    # so anything that persists or hashes an object must re-validate it, as the audit log does).
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
 
 # ---- reusable field types -------------------------------------------------------------------------------------
 
 def _id_of(kind: str):
-    return Annotated[str, AfterValidator(lambda v: str(ids.parse_id(v, kind=kind)))]
+    return Annotated[str, AfterValidator(lambda v: str(ids.parse_id(v, kind=kind))),
+                     WithJsonSchema({"type": "string", "pattern": f"^{kind}:\\S+$"})]
 
 
 def _hash(v: str) -> str:
@@ -45,7 +50,8 @@ def _hash(v: str) -> str:
         raise ValueError(str(e)) from e
 
 
-Hash = Annotated[str, AfterValidator(_hash)]
+Hash = Annotated[str, AfterValidator(_hash),
+                 WithJsonSchema({"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"})]
 CircularId, ClauseId, ObligationId = _id_of("circular"), _id_of("clause"), _id_of("obligation")
 MappingId, ImpactId, PackId = _id_of("mapping"), _id_of("impact"), _id_of("pack")
 SnapshotId, RuleArtifactId = _id_of("snapshot"), _id_of("rule")
@@ -57,8 +63,30 @@ def _no_float(v: Any) -> Any:
     return v
 
 
-Dec = Annotated[Decimal, BeforeValidator(_no_float)]
-Unit = Annotated[Decimal, BeforeValidator(_no_float), Field(ge=0, le=1)]  # confidence and score, 0..1
+# Decimals travel as strings: the schema says so and a JSON number is rejected (never a float).
+Dec = Annotated[Decimal, BeforeValidator(_no_float),
+                WithJsonSchema({"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]+)?$"})]
+Unit = Annotated[Decimal, BeforeValidator(_no_float), Field(ge=0, le=1),  # confidence and score, 0..1
+                 WithJsonSchema({"type": "string", "pattern": r"^(0(\.[0-9]+)?|1(\.0+)?)$"})]
+
+
+def _check_free(value: dict[str, Any]) -> dict[str, Any]:
+    """Free-form dicts that carry impact and money figures: no floats anywhere inside (27.2)."""
+    def walk(v: Any, path: str) -> None:
+        if isinstance(v, float):
+            raise ValueError(f"{path}: floats are not allowed; use decimal strings")
+        if isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, f"{path}.{k}")
+        elif isinstance(v, (list, tuple, set, frozenset)):
+            for i, x in enumerate(v):
+                walk(x, f"{path}[{i}]")
+
+    walk(value, "value")
+    return value
+
+
+Free = Annotated[dict[str, Any], AfterValidator(_check_free)]
 
 
 def _utc(v: datetime) -> datetime:
@@ -219,7 +247,7 @@ class CaseInfo(_Strict):
 
 class RuleGateInfo(_Strict):
     ref: RuleRef
-    risk_inputs: dict[str, Any] = Field(default_factory=dict)
+    risk_inputs: Free = Field(default_factory=dict)
 
 
 class Actor(_Strict):
@@ -230,7 +258,7 @@ class Actor(_Strict):
 class GateInput(_Strict):
     case: CaseInfo
     rule: RuleGateInfo
-    impact_summary: dict[str, Any] = Field(default_factory=dict)
+    impact_summary: Free = Field(default_factory=dict)
     guardrail_flags: list[str] = Field(default_factory=list)
     actor: Actor
     environment: str
@@ -263,7 +291,7 @@ class ApprovalPack(_Strict):
     risk_rank: list[str] = Field(default_factory=list)
     lineage: Lineage
     diff: RuleDiff | None = None
-    impact_summary: dict[str, Any] = Field(default_factory=dict)
+    impact_summary: Free = Field(default_factory=dict)
     open_questions: list[str] = Field(default_factory=list)
     critic_findings: list[str] = Field(default_factory=list)
     label: LabelName
@@ -339,23 +367,34 @@ AUDIT_ACTIONS = frozenset({
     "deploy.rolled_back", "pack.built", "gate.evaluated", "approval.decided", "token.issued", "auth.denied",
     "policy.denied", "model.call",
 })
-_FORBIDDEN_DETAIL_KEYS = frozenset({"text", "document", "prompt", "messages", "content", "secret", "token", "password",
-                                    "api_key", "key", "authorization"})
+# Keys are normalised (lower-case, no "-", "_" or spaces) and rejected if they CONTAIN one of these, so apiKey,
+# api-key, access_token, span_text and Authorization_header are all caught. Keys that end in hash/id/count are
+# references, not content (content_hash, clause_id, item_count), and pass.
+_FORBIDDEN_DETAIL_PARTS = ("token", "secret", "password", "apikey", "privatekey", "authoriz", "bearer", "credential",
+                           "prompt", "text", "content", "document", "body", "message", "key")
+_ALLOWED_DETAIL_SUFFIXES = ("hash", "id", "count")
 _MAX_DETAIL_STR = 512
+
+
+def _detail_key_ok(key: Any) -> bool:
+    n = re.sub(r"[-_\s]", "", str(key).lower())
+    return n.endswith(_ALLOWED_DETAIL_SUFFIXES) or not any(part in n for part in _FORBIDDEN_DETAIL_PARTS)
 
 
 def _check_detail(detail: dict[str, Any]) -> dict[str, Any]:
     def walk(v: Any, path: str) -> None:
         if isinstance(v, float):
             raise ValueError(f"audit detail {path}: floats are not allowed")
+        if isinstance(v, (bytes, bytearray, memoryview, set, frozenset)):
+            raise ValueError(f"audit detail {path}: only JSON values are allowed (no bytes or sets)")
         if isinstance(v, str) and len(v) > _MAX_DETAIL_STR:
             raise ValueError(f"audit detail {path}: string over {_MAX_DETAIL_STR} chars looks like document text")
         if isinstance(v, dict):
             for k, x in v.items():
-                if str(k).lower() in _FORBIDDEN_DETAIL_KEYS:
+                if not _detail_key_ok(k):
                     raise ValueError(f"audit detail key {k!r} is not allowed (documents, prompts, secrets)")
                 walk(x, f"{path}.{k}")
-        elif isinstance(v, list):
+        elif isinstance(v, (list, tuple)):
             for i, x in enumerate(v):
                 walk(x, f"{path}[{i}]")
 

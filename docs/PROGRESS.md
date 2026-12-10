@@ -58,13 +58,15 @@ Evidence rule: a task is ticked only with the command that proved it.
 
 ### P1 Contracts and data layer (spec 12, 27)
 - [x] P1.1 `services/contracts`: ids, errors, shared models, protocols (27.1 to 27.6), with fakes
-  Evidence (2026-12-10, web VM, Python 3.12.3): `make test-fast` -> `267 passed, 15 deselected` (was 133);
-  `ruff check .` clean; `make check-schemas` up to date (31 new `schemas/contract_*.schema.json`);
+  Evidence (2026-12-10, web VM, Python 3.12.3, pydantic 2.14.4): `make test-fast` -> `304 passed, 15 deselected`
+  (was 133); `ruff check .` clean; `make check-schemas` up to date (31 new `schemas/contract_*.schema.json`), also
+  verified with pydantic 2.13.5 via `PYTHONPATH=<dir with 2.13.5> python tools/export_schemas.py --check`;
   `make compose-lint` ok. New tests: `tests/unit/test_contracts_*.py` and `tests/contracts/` (ICD-1 suite run
-  against `InMemoryRegistry`). Mutation check: 8 deliberate weakenings of the fake (grounding off, immutability off,
-  self-approval allowed, receipt hash unchecked, labels can drop, approve-only unchecked, decision hash unchecked,
-  impact pin off) were each caught by a failing test. `make test` (slow) not re-run: nothing under `services/rules`
-  changed. Fakes exist only for `Registry` and `AuditLog`; other protocols are signatures.
+  against `InMemoryRegistry`). Mutation check: `python tools/mutation_check_registry.py` -> `17/17 caught` (17
+  deliberate weakenings of the fake, each makes the suite fail). `make test` (slow) not re-run: nothing under
+  `services/rules` changed. Fakes exist only for `Registry` and `AuditLog`; other protocols are signatures.
+  `invariant-guardian` review 1: BLOCK (3 must-fix: pack overwrite, label inheritance for rules and packs, missing
+  suite tests; plus should-fix 4 to 10). All fixed with tests. Review 2: see the session log.
 - [ ] P1.2 PostgreSQL schema + Alembic migrations for section 12 tables
 - [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
 - [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
@@ -201,8 +203,20 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
   `SegmentStat`, `MaskedAlert`, `CaseInfo`, `RuleGateInfo`, `Actor`, `Lineage`, `ApprovalClaims`, `RolloutStage`,
   `CircularRef`, `ChatResult`. Registry protocol adds `get_approval_pack`, and `put_*` take `case_id` where the
   spec was silent. Fields can change before P1.2 builds tables on them.
-- Beyond the spec, enforced in the fake and required of the real Registry: labels never go down; the author of a rule
-  cannot record an `approve` for it; a deployment needs an `approve` for the same rule hash.
+- Beyond the spec, enforced in the fake and required of the real Registry (all in `Icd1Suite`): labels never go down;
+  a rule inherits the label of its obligation and of mappings that list it; a mapping that cites policies is at least
+  INTERNAL; a pack is floored by its rule and impacts and cannot be replaced under the same id; the author of a
+  rule (compared case-insensitively) cannot record an `approve` for it (the requester check is NOT here: it belongs to
+  the workflow and OPA, P7.1); a deployment needs an `approve` for the same rule hash and case, a PUBLISHED or ACTIVE
+  receipt, and no later reject/changes decision on that rule.
+- All contract models are `frozen`; `AuditLog.append` re-validates because nested dicts stay mutable. Free-form
+  dicts that carry money (`risk_inputs`, `impact_summary`) reject floats. JSON Schemas for Decimal, hash and id
+  fields are explicit (string plus pattern), so they no longer change with the pydantic version.
+- Open design points for the owner, both before P6.4 (`/decision`): (a) `ApprovalToken.token` is masked in JSON, so
+  `issue_approval_token -> publish_rule` cannot carry it through Temporal; pass an `approval:<uuid>` reference that
+  the deploy worker resolves, or use an encrypting payload codec; (b) 27.5 puts `issue_approval_token` on
+  `agents-light`, next to LLM code; consider a governance queue so the signing key is not in the agent worker pool.
+- Dependencies are still `>=` with no lock file (listed as open since the P0 review).
 - `AuditEvent.detail` rejects keys like `text`, `prompt`, `token`, strings over 512 chars and floats. `action` must
   be in the ICD-8 list or start with `stage.`.
 - `ApprovalToken.token` is a `SecretStr`: JSON dumps are masked, so transport needs `get_secret_value()` explicitly.
@@ -258,7 +272,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
-| 2026-12-10 | P1.1 contracts | 4 commits; `make test-fast` 267 passed, ruff clean, schemas current; 8 of 8 mutations caught. Guardian review: see commit message of the handoff. |
+| 2026-12-10 | P1.1 contracts | `make test-fast` 304 passed, ruff clean, schemas current; mutation check 17/17 caught. Guardian review 1 BLOCK (3 must-fix), all fixed with tests; review 2 pending when this was written. |
 | 2026-12-10 | P0 gate re-review, MinIO decision, Postgres plan | GO with the P0.4 waiver; 148 tests (145 + 3 workflow), CI green on `232f197`. ADR 0002 drafted (Proposed). Postgres 16 + `postgresql-16-pgvector` 0.6.0 installed and tested natively in the VM. Nothing pushed. |
 | 2026-12-09 | Web workflow adaptation (docs) | `44a01b4`: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. On `main` since `0767262`. |
 | 2026-12-09 | P0.3 | Passed: 3 workflow tests ran. First try skipped (proxy 403 on `temporal.download`); host then allowed. |
