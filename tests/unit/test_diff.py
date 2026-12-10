@@ -5,7 +5,7 @@ import pytest
 
 from services.contracts import errors
 from services.contracts.fakes.registry import InMemoryRegistry
-from services.contracts.models import RuleRef
+from services.contracts.models import CaseInfo, RuleRef
 from services.rules.diff import changed_fields, find_conflicts, semantic_summary
 from services.rules.dsl.canonical import rule_hash
 from services.rules.dsl.schema import validate_rule
@@ -143,7 +143,9 @@ def test_same_obligation_conflict_and_skips():
 # ---- through the service ------------------------------------------------------------------------------------------
 @pytest.fixture
 def reg():
-    return InMemoryRegistry()
+    r = InMemoryRegistry()
+    r.put_case(CaseInfo(id=CASE, requested_by="requester@bank.example", author="author@bank.example"))
+    return r
 
 
 def put(reg, **kw):
@@ -245,3 +247,44 @@ def test_added_and_removed_aggregates_do_not_claim_a_strict_direction():
     for x, y in ((plain, cnt), (cnt, plain)):
         s = semantic_summary(validate_rule(x), validate_rule(y))
         assert "fires less often" not in s and "fires more often" not in s and "same rows or" in s
+
+
+def test_the_service_reads_the_other_rules_from_the_registry_itself():
+    reg = InMemoryRegistry()
+    reg.put_case(CaseInfo(id=CASE, requested_by="r", author="a"))
+    other = make_rule(id="OTHER-1", aggregate=None, when="txn.amount >= 100", provenance={
+        "circular": "C", "clause": "1", "obligation": "OBL-9", "span_hash": "sha256:abc"})
+    reg.put_rule_version(other, CASE, "agent")
+    mine = make_rule(id="MINE-1", aggregate=None, when="txn.amount >= 100")
+    svc = LocalRuleService(registry=reg)
+    codes = {d.code for d in svc.validate(mine).lint}
+    assert codes & {"DUPLICATE_RULE", "OVERLAP", "SHADOWED"}  # found without being handed `existing`
+    # an older version of the same rule id is not compared with itself or its predecessor
+    assert not {d.code for d in svc.validate(other).lint} & {"DUPLICATE_RULE"}
+
+
+@pytest.mark.parametrize("old_kw,new_kw,when_rec,old_fires", [
+    (dict(when="txn.amount > 100"), dict(when="txn.amount > 50", effective={"from": "2027-06-01"}),
+     "2027-03-01T10:00:00", True),
+    (dict(when="txn.amount > 50"), dict(when="txn.amount > 100", effective={"from": "2026-01-01"}),
+     "2026-03-01T10:00:00", False),
+    (dict(when="txn.amount > 100"),
+     dict(when="txn.amount > 100", scope={"segments": ["retail", "sme", "corporate"], "channels": ["branch", "atm"],
+                                          "currency": "INR"}, effective={"from": "2027-01-01", "to": "2027-02-01"}),
+     "2027-03-01T10:00:00", True),
+])
+def test_a_period_change_blocks_a_rows_direction_claim(old_kw, new_kw, when_rec, old_fires):
+    """Review B5: `region_of` ignores `effective`: no MORE or FEWER rows claim when the period moved against it."""
+    recs = [rec(1, when_rec, "200.00")]
+    old, new = make_rule(aggregate=None, **old_kw), make_rule(aggregate=None, **new_kw)
+    fo, fn = fires(old, recs)["t001"], fires(new, recs)["t001"]
+    assert fo is old_fires and fn is (not old_fires)  # the evaluators: one fires where the other does not
+    s = semantic_summary(validate_rule(old), validate_rule(new))
+    assert "MORE rows" not in s and "FEWER rows" not in s
+
+
+def test_a_period_that_agrees_with_the_rows_keeps_the_direction_claim():
+    old = make_rule(aggregate=None, when="txn.amount > 100", effective={"from": "2027-03-01"})
+    new = make_rule(aggregate=None, when="txn.amount > 50", effective={"from": "2027-01-01"})  # wider both ways
+    assert "MORE rows" in semantic_summary(validate_rule(old), validate_rule(new))
+    assert "FEWER rows" in semantic_summary(validate_rule(new), validate_rule(old))

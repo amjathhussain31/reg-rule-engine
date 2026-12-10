@@ -10,6 +10,7 @@ import pytest
 from services.contracts import errors, ids
 from services.contracts.models import (
     ApprovalPack,
+    CaseInfo,
     Decision,
     ImpactReport,
     Lineage,
@@ -83,6 +84,10 @@ def make_impact(rule_hash_value: str, impact_id: str = f"impact:{U2}", **kw) -> 
 
 class Icd1Suite:
     """All tests take the `registry` fixture."""
+
+    @pytest.fixture(autouse=True)
+    def _the_default_case(self, registry):
+        registry.put_case(CaseInfo(id="case-1", requested_by="requester", author="agent"))
 
     # -- helpers --
     def seed(self, registry: Registry, author: str = "agent") -> RuleRef:
@@ -491,3 +496,50 @@ class Icd1Suite:
         v4 = registry.put_rule_version(make_rule(version=4, when="txn.type == 'cash_withdrawal'"), "case-1", "agent")
         registry.put_impact_report(make_impact(v3.rule_hash), "case-1")
         assert registry.lineage(v4).impacts == []
+
+    # -- P1.3: cases and listing rules --
+    def test_a_case_round_trips_and_put_case_is_idempotent(self, registry):
+        assert registry.put_case(CaseInfo(id="case-2", requested_by="r", author="a")) == "case-2"
+        registry.put_case(CaseInfo(id="case-2", requested_by="r", author="a"))
+        assert registry.get_case("case-2") == CaseInfo(id="case-2", requested_by="r", author="a")
+        with pytest.raises(errors.Conflict):
+            registry.put_case(CaseInfo(id="case-2", requested_by="someone-else", author="a"))
+        with pytest.raises(errors.NotFound):
+            registry.get_case("case-nope")
+
+    def test_a_case_needs_a_non_blank_requester_and_author(self, registry):
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_case(CaseInfo(id="case-3", requested_by=" ", author="a"))
+
+    def test_rules_mappings_and_impacts_need_an_existing_case(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        with pytest.raises(errors.NotFound):
+            registry.put_rule_version(make_rule(), "case-missing", "agent")
+        with pytest.raises(errors.NotFound):
+            registry.put_mapping("case-missing", make_mapping())
+        ref = registry.put_rule_version(make_rule(), "case-1", "agent")
+        with pytest.raises(errors.NotFound):
+            registry.put_impact_report(make_impact(ref.rule_hash), "case-missing")
+
+    def test_list_rules_is_ordered_and_filtered(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        r3 = registry.put_rule_version(make_rule(), "case-1", "agent")
+        r1 = registry.put_rule_version(make_rule(version=1, status="approved"), "case-1", "agent")
+        other = make_rule(id="AML-STR-002", version=1)
+        other["action"] = {"type": "raise_alert", "queue": "STR", "severity": "high"}
+        r_other = registry.put_rule_version(other, "case-1", "agent")
+        assert registry.list_rules() == sorted([r3, r1, r_other], key=lambda r: (r.rule_id, r.version))
+        assert [r.version for r in registry.list_rules(rule_id="AML-CTR-001")] == [1, 3]
+        assert registry.list_rules(status="approved") == [r1]
+        assert registry.list_rules(queue="STR") == [r_other]
+        assert registry.list_rules(rule_id="nope") == []
+
+    def test_duplicate_clause_ids_in_one_circular_are_refused(self, registry):
+        c = make_circular()
+        twin = Clause(id=CLAUSE_ID, circular_id=CIRCULAR_ID, path=["4", "4.2", "(c)"], text="Another sentence.")
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_circular(c.model_copy(update={"clauses": [*c.clauses, twin]}))
+        with pytest.raises(errors.NotFound):  # nothing was stored
+            registry.get_circular(CIRCULAR_ID)

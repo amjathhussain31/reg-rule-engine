@@ -16,6 +16,7 @@ from .models import (
     ApprovalPack,
     ApprovalToken,
     AuditEvent,
+    CaseInfo,
     ChatResult,
     Decision,
     GateInput,
@@ -34,6 +35,14 @@ from .models import (
 @runtime_checkable
 class Registry(Protocol):
     """ICD-1 registry and persistence. Rule versions are immutable (invariant 6); lineage is queryable (invariant 3)."""
+
+    def put_case(self, case: CaseInfo) -> str:
+        """Creates the case that rules, mappings, impact reports, packs and approvals belong to, and returns its id.
+        It records who requested it and who authored the work, which the maker-checker rules (invariant 4) need.
+        Same content is idempotent; a different requester or author for an existing id raises Conflict."""
+        ...
+
+    def get_case(self, case_id: str) -> CaseInfo: ...
 
     def put_circular(self, circular: Circular) -> None: ...
     def get_circular(self, circular_id: str) -> Circular: ...
@@ -54,6 +63,13 @@ class Registry(Protocol):
         ...
 
     def get_rule_version(self, ref: RuleRef) -> dict: ...
+
+    def list_rules(self, *, rule_id: str | None = None, status: str | None = None,
+                   queue: str | None = None) -> list[RuleRef]:
+        """Refs of the stored rule versions, ordered by (rule id, version), optionally filtered by rule id, by the
+        `status` and by the alert `queue` written in the stored content (the first stored copy; the hash ignores
+        status). Read the content with `get_rule_version`. Used by the overlap, shadowing and conflict checks."""
+        ...
 
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str: ...
     def get_impact_report(self, impact_id: str) -> ImpactReport: ...

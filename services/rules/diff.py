@@ -11,7 +11,7 @@ from __future__ import annotations
 from .dsl.ast import fmt_decimal
 from .dsl.canonical import canonical_dict
 from .dsl.schema import CompiledRule
-from .lint import _INACTIVE, _period_overlaps, intersect, region_of, region_subset
+from .lint import _INACTIVE, _period_overlaps, _period_within, intersect, region_of, region_subset
 
 _AGG_SHAPE = ("fn", "field", "over", "group_by")
 
@@ -46,10 +46,16 @@ def _rows_sentence(a: CompiledRule, b: CompiledRule) -> str | None:
     ab, ba = region_subset(ra, rb), region_subset(rb, ra)
     if ab and ba:
         return None  # same rows: nothing to say (the text may still differ, e.g. a reordered condition)
-    if ab:
+    ea, eb = a.rule.effective, b.rule.effective
+    # `region_of` covers scope and `when` only; the effective period also decides which rows fire, so a direction
+    # is claimed only where the period moves the same way (or did not move)
+    if ab and _period_within(ea, eb):
         return "it now looks at MORE rows: everything the old rule looked at, and more"
-    if ba:
+    if ba and _period_within(eb, ea):
         return "it now looks at FEWER rows: a subset of what the old rule looked at"
+    if ab or ba:
+        return ("the rows it looks at and the effective period changed together: "
+                "the rows cannot be compared automatically")
     return "it now looks at a DIFFERENT set of rows: neither contains the other"
 
 

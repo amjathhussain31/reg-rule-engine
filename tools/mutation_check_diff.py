@@ -19,6 +19,8 @@ TESTS = ["tests/unit/test_diff.py"]
 
 # (file, old text, new text, what the weakening does)
 MUTATIONS = [
+    (D, "if ab and _period_within(ea, eb):", "if ab:", "MORE rows is claimed although the period moved against it"),
+    (D, "if ba and _period_within(eb, ea):", "if ba:", "FEWER rows is claimed although the period moved against it"),
     (D, 'startswith(("when", "scope", "effective")) for f in fields)\n    thr', 'startswith(("when", "scope")) for f in fields)\n    thr', "a period change no longer blocks a threshold direction claim"),
     (D, "so it fires on the same rows or fewer", "so it fires less often", "ADDED aggregate claims a strict direction"),
     (D, "so it fires on the same rows or more", "so it fires more often", "REMOVED aggregate claims a strict direction"),
@@ -27,7 +29,7 @@ MUTATIONS = [
     (D, 'skip = {"version", "status"}', 'skip = {"version"}', "a status change counts as a change of meaning"),
     (D, "if not (ra.exact and rb.exact):", "if False:", "a direction is claimed for conditions that cannot be compared"),
     (D, "if ab and ba:", "if False:", "equal rows are reported as wider or narrower"),
-    (D, "if ab:\n        return \"it now looks at MORE", "if ba:\n        return \"it now looks at MORE", "wider and narrower are swapped"),
+    (D, "if ab and _period_within(ea, eb):\n        return \"it now looks at MORE", "if ba and _period_within(ea, eb):\n        return \"it now looks at MORE", "wider and narrower are swapped"),
     (D, "and (me.aggregate.op, c.agg_value) != (t.aggregate.op, o.agg_value)):", "and (me.aggregate.op, c.agg_value) == (t.aggregate.op, o.agg_value)):", "equal thresholds are reported as a conflict"),
     (D, "and not intersect(ra, rb).dead", "and True", "disjoint rules are reported as a severity mismatch"),
     (D, "and t.action.severity != me.action.severity:", "and True:", "equal severities are reported as a mismatch"),
@@ -38,7 +40,7 @@ MUTATIONS = [
     (D, "if t.provenance.obligation == me.provenance.obligation and not _same_text(c, o):", "if t.provenance.obligation == me.provenance.obligation:", "an identical condition is reported as a stale sibling"),
     (D, "if t.provenance.obligation == me.provenance.obligation and not _same_text(c, o):", "if not _same_text(c, o):", "different obligations are reported as the same"),
     (SV, "if rule_hash(compiled) != ref.rule_hash:", "if False:", "a ref with the wrong hash is diffed"),
-    (SV, "conflicts=find_conflicts(cb, self._existing)", "conflicts=[]", "diff reports no conflicts"),
+    (SV, "conflicts=find_conflicts(cb, self._others(cb))", "conflicts=[]", "diff reports no conflicts"),
     (D, "    if rows_changed:\n        # `when` also decides", "    if False:\n        # `when` also decides", "a threshold direction is claimed although the condition changed too"),
 ]
 

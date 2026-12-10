@@ -75,7 +75,8 @@ def methods(cls) -> set[str]:
 
 def test_registry_protocol_has_the_icd1_methods():
     assert methods(proto.Registry) == {
-        "put_circular", "get_circular", "get_clause", "put_obligations", "get_obligations", "put_mapping",
+        "put_case", "get_case", "list_rules", "put_circular", "get_circular", "get_clause", "put_obligations",
+        "get_obligations", "put_mapping",
         "get_mappings", "put_rule_version", "get_rule_version", "put_impact_report", "get_impact_report",
         "put_approval_pack", "get_approval_pack", "record_approval", "record_deployment", "label_of", "set_label",
         "lineage",

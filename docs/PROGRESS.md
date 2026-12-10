@@ -75,6 +75,12 @@ Evidence rule: a task is ticked only with the command that proved it.
   (needs a push). Guardian reviews 1 to 3 BLOCK, all findings fixed with tests; NO re-review of the final state.
   Open items for P1.3 and the owner: see "P1.2 notes".
 - [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
+  **Step 1 done (2026-12-10, not the task):** protocol + fake + ICD-1 suite now have `put_case`/`get_case` (rules,
+  mappings and impact reports need an existing case, as the Postgres foreign keys do), `list_rules(rule_id, status,
+  queue)`, and duplicate clause ids in one circular are refused; `LocalRuleService` reads the latest version of every
+  other rule from the registry itself. Left: Postgres implementation (steps 2 to 7 of the plan), the snapshot pin,
+  the other review-4 items (clause `clause:` prefix is done; audit key and int limits, `Decimal("-0")`, pack lineage
+  completeness are not).
   Also needed (found in P2.2): the `Registry` protocol has no "list rules" method (live and draft rules by queue or
   status), so `LocalRuleService` takes the existing rules from the caller for its overlap, shadowing and conflict
   checks. Add `list_rules(...)` to the protocol, the fake, the ICD-1 suite and the Postgres Registry, then let the
@@ -428,6 +434,10 @@ Reviews of `d83de55...HEAD`:
   it found sound. After these fixes: diff mutations 21/21, backtest mutations 60/60, `make test-fast` 508 passed.
   Not re-reviewed by `dsl-semantics` again. `phase-2-done` NOT created: the owner's condition (both reviewers pass on
   `7707ea6`) was not met.
+- Second `dsl-semantics` re-check (on `571e2ac`): B3 and B4 confirmed correct; one more bug B5: the MORE/FEWER rows
+  sentence ignored a changed `effective` period (three cases shown by the evaluators). Fixed in the P1.3 step 1 commit
+  (a direction is claimed only if the period moves the same way), with a parametrised test, a positive test and two
+  mutations (diff mutations 23/23). A third re-check was not run; `phase-2-done` is still not created.
 - The "unpushed commits" Stop hook is the environment's own `~/.claude/stop-hook-git-check.sh` (outside the repo,
   edit denied by the launcher settings, rewritten at each session start). It compares against `origin/<session
   branch>`, so it will keep asking for a push of the session branch, which `CLAUDE.md` forbids. A repo hook cannot

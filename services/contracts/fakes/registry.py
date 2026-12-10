@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from services.contracts import errors
 from services.contracts.models import (
     ApprovalPack,
+    CaseInfo,
     Decision,
     ImpactReport,
     Lineage,
@@ -61,6 +62,7 @@ def _checked[M: BaseModel](model: type[M], obj: M) -> M:
 
 class InMemoryRegistry:
     def __init__(self) -> None:
+        self._cases: dict[str, CaseInfo] = {}
         self._circulars: dict[str, Circular] = {}
         self._clauses: dict[str, Clause] = {}
         self._obligations: dict[str, Obligation] = {}
@@ -102,6 +104,27 @@ class InMemoryRegistry:
             raise errors.PolicyViolation(f"labels never go down: {artifact_id} is {current.name}")
         self._own[artifact_id] = max(self._own[artifact_id], label)
 
+    # ---- cases ----
+    def put_case(self, case: CaseInfo) -> str:
+        case = _checked(CaseInfo, case)
+        if not _identity(case.requested_by) or not _identity(case.author):
+            raise errors.SchemaFailure("a case needs a non-blank requester and author")
+        existing = self._cases.get(case.id)
+        if existing is not None and existing != case:
+            raise errors.Conflict(f"case {case.id} already stored with a different requester or author")
+        self._cases.setdefault(case.id, case.model_copy(deep=True))
+        return case.id
+
+    def get_case(self, case_id: str) -> CaseInfo:
+        try:
+            return self._cases[case_id].model_copy(deep=True)
+        except KeyError:
+            raise errors.NotFound(f"case {case_id}") from None
+
+    def _need_case(self, case_id: str) -> None:
+        if case_id not in self._cases:
+            raise errors.NotFound(f"case {case_id} does not exist; create it with put_case first")
+
     # ---- circulars and clauses ----
     def put_circular(self, circular: Circular) -> None:
         circular = _checked(Circular, circular)
@@ -110,7 +133,11 @@ class InMemoryRegistry:
             if existing != circular:
                 raise errors.Conflict(f"circular {circular.id} already stored with different content")
             return
+        seen: set[str] = set()
         for c in circular.clauses:  # check everything before storing anything
+            if c.id in seen or c.id.startswith("clause:"):
+                raise errors.SchemaFailure(f"clause id {c.id!r} is repeated or starts with 'clause:'")
+            seen.add(c.id)
             if c.circular_id != circular.id:
                 raise errors.SchemaFailure(f"clause {c.id} says it belongs to {c.circular_id}, not {circular.id}")
             if c.id in self._clauses:  # a clause id is owned by the first circular that stored it
@@ -166,6 +193,7 @@ class InMemoryRegistry:
     # ---- mappings ----
     def put_mapping(self, case_id: str, mapping: Mapping, label: Label = Label.INTERNAL) -> str:
         mapping = _checked(Mapping, mapping)
+        self._need_case(case_id)
         okey = _key("obligation", mapping.obligation_id)
         if okey not in self._obligations:
             raise errors.NotFound(f"obligation {mapping.obligation_id}")
@@ -200,6 +228,7 @@ class InMemoryRegistry:
     def put_rule_version(self, rule: dict, case_id: str, author: str) -> RuleRef:
         if not _identity(author):
             raise errors.SchemaFailure("a rule version needs a non-blank author")
+        self._need_case(case_id)
         try:
             compiled = validate_rule(rule)
         except (ValueError, TypeError) as e:
@@ -220,9 +249,24 @@ class InMemoryRegistry:
     def get_rule_version(self, ref: RuleRef) -> dict:
         return copy.deepcopy(self._rule_entry(_checked(RuleRef, ref))["rule"])
 
+    def list_rules(self, *, rule_id: str | None = None, status: str | None = None,
+                   queue: str | None = None) -> list[RuleRef]:
+        out = []
+        for (rid, version), entry in sorted(self._rules.items()):
+            body = entry["rule"]
+            if rule_id is not None and rid != rule_id:
+                continue
+            if status is not None and body.get("status") != status:
+                continue
+            if queue is not None and (body.get("action") or {}).get("queue") != queue:
+                continue
+            out.append(RuleRef(rule_id=rid, version=version, rule_hash=entry["hash"]))
+        return out
+
     # ---- impact reports ----
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str:
         report = _checked(ImpactReport, report)
+        self._need_case(case_id)
         matches = [k for k, e in self._rules.items() if e["hash"] == report.rule_hash]
         if not matches:
             raise errors.NotFound("no stored rule has the report's rule_hash")
