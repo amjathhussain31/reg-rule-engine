@@ -205,3 +205,19 @@ in its migration; a test fails otherwise.
    owner's rights away from the running service closes that door.
 2. Why run the whole contract suite as the runtime role? A role that is too weak breaks the service, and a role that is
    too strong is caught by the privilege tests: the two together show "exactly enough".
+
+## P4.2 Parser and clause tree with offsets (synthetic text only)
+
+**What:** `services/ingestion/parse.py` turns plain text or HTML into a `Circular` with `Clause`s (id, path, page) plus
+offsets into one normalised text. **Why:** invariant 2 (verbatim spans): grounding compares an obligation's span with
+clause text, so the clause text must be an exact slice (`text[start:end] == clause.text`, tested) and nothing may be
+rewritten after slicing. **Alternatives:** an HTML library (BeautifulSoup, a new dependency, so no; stdlib `html.parser`
+is enough); NFKC normalisation (rejected: it changes characters). **Hidden text:** HTML elements a human cannot see
+(`display:none`, `hidden`, `aria-hidden`, script/style) never become clauses; they are returned in `hidden_text` for P4.3
+to flag, because hidden text is a prompt-injection route. PDF is P4.1 (needs your `/decision`).
+**Tests:** `tests/unit/test_ingestion_parse.py` (8).
+
+Teach-back 1: why must offsets refer to the normalised text, not the raw input? *Because grounding checks exact
+substrings; a span measured in the raw text would not match after line-ending or Unicode normalisation.*
+Teach-back 2: why is hidden HTML text returned rather than dropped? *So P4.3 can flag it; silent dropping would hide an
+injection attempt from the reviewer.*

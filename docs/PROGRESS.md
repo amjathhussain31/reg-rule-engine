@@ -249,7 +249,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 
 ### P4 Ingestion and retrieval (spec 4.4, 7) - needs sample circulars
 - [ ] P4.1 `/decision`: PDF parser (pdfplumber/pdfminer.six MIT vs PyMuPDF AGPL)
-- [ ] P4.2 Parser + clause tree with offsets; HTML input
+- [x] P4.2 Parser + clause tree with offsets; HTML input (2026-12-10: `pytest tests/unit/test_ingestion_parse.py` 8 passed; `make test-fast` 649 passed (DB tests skipped: Postgres down); ruff clean; plain text + HTML only, PDF waits for P4.1)
 - [ ] P4.3 Hidden-text detection; cross-reference and amendment resolution
 - [ ] P4.4 Local embeddings + hybrid retrieval (pgvector + full text) over policies and rules
 - **Gate:** sample circulars parse; hidden-text sample flagged; retrieval recall@k measured
