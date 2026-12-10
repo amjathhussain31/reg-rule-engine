@@ -5,20 +5,19 @@ Plan and build guide: `docs/BUILD_PLAN.md`. Spec: `docs/MASTER_CONTEXT.md` (sect
 Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
-- **Phase:** P0 Setup. **Gate review 2026-12-09: NO-GO** (details in Notes, "P0 gate review").
-- **Next task:** close P0: (1) owner: run the P0.4 commands on a machine with Docker, or waive P0.4 explicitly;
-  (2) re-run the P0 gate review; tag `phase-0-done` only on GO.
-- **Acceptance:** gate = 148 tests pass incl. the 3 workflow tests (met) + stack healthy (P0.4) + CI green (P0.5).
-  P1 does not start until the gate is GO or you waive items in writing.
+- **Phase:** P0 Setup. **Gate re-review 2026-12-10: GO** with the owner's P0.4 waiver (details in Notes, "P0 gate
+  re-review"). Tag `phase-0-done` is suggested, NOT yet created: waiting for the owner's approval.
+- **Next task:** owner approves the tag, then P1.1 (`services/contracts`). The object-store choice (ADR 0002,
+  Proposed) is not needed until P2.3.
+- **Acceptance:** P0 gate met: 148 tests pass incl. the 3 workflow tests, CI green, P0.4 waived until before P8.
 
 ## Waiting on the owner
 - Two or three real sample circulars and the target regulator (needed by P4, P5)
 - Which cloud LLM provider, with a zero-retention enterprise endpoint in an approved region? (P3.1)
-- Add `GRAFANA_ADMIN_PASSWORD=` to `.env.example` (Claude cannot read or edit `.env.*`). Also confirm the GitHub
-  ruleset on `main` (no deletion, no force-push) under Settings > Rules: Claude could not read it.
-- Run the P0.4 commands on a machine with Docker, or waive P0.4 so P1 can start.
-- Object store: `minio/minio` is not pullable from Docker Hub (checked 2026-12-09). Pick a verified `quay.io/minio`
-  tag or a replacement (`/decision`; licences in `docs/LICENSES.md`). Needed by P2.3, not by `make up`.
+- Object store: MinIO is archived upstream and its images are gone from Docker Hub. Choose from the options in
+  `docs/adr/0002-object-store.md` (Proposed; recommends SeaweedFS). Needed by P2.3, not by `make up`.
+- Before P8: run the P0.4 commands on a machine with Docker (waived 2026-12-10, gate item of P7).
+- Add the PostgreSQL + pgvector lines to the environment setup script (P1.2); see the session reply of 2026-12-10.
 
 ## Phases and tasks
 
@@ -37,6 +36,8 @@ Evidence rule: a task is ticked only with the command that proved it.
   that host to the allowlist of the personal environment `reg-rule-engine`.
 - [ ] P0.4 `make up` on a machine with Docker; fix and pin image tags; record versions and licences in docs/LICENSES.md
   **P0.4 deferred: needs a machine with Docker.** Tags pinned and validated statically; commands in Notes below.
+  **WAIVED by the owner 2026-12-10, until before P8** (reason: no Docker in the web VM; PostgreSQL runs natively in
+  the VM via the environment setup script). The check is not dropped: it is a gate item of P7 (see P7 Gate).
 - [x] P0.5 First CI run on GitHub green; fix the workflow file if needed.
   Evidence (2026-12-09): run 48358697363, commit `f4cd514`, push to `main`: all 3 jobs success. `fast`: ruff, schema
   check, compose lint, `133 passed, 15 deselected`; `differential`: `20 passed in 147.03s`; `supply-chain`:
@@ -101,7 +102,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 - [ ] P7.1 OPA policies (maker-checker, risk tiers, prod gates, route validation) with `opa test`
 - [ ] P7.2 Keycloak realm and roles; API enforces them
 - [ ] P7.3 `RolloutWorkflow`: canary stages, monitors, auto-halt, rollback, resume signal
-- **Gate:** breach scenario halts and rolls back automatically; self-approval denied; deploy without token rejected
+- **Gate:** breach scenario halts and rolls back automatically; self-approval denied; deploy without token rejected;
+  **P0.4 stack healthy on a Docker machine** (waived from P0 on 2026-12-10; must be met before P8 starts)
 
 ### P8 Approval console
 - [ ] P8.1 `/decision`: frontend stack (React + TypeScript proposed)
@@ -179,6 +181,23 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
   contents: read` and a timeout on each job. Docs aligned to straight-to-main.
   Still open: `persist-credentials: false` on checkout, a dependency lock file, digest pins, more healthchecks.
 
+### P0 gate re-review (2026-12-10): GO (with waiver)
+| Gate item | Result | Evidence |
+|---|---|---|
+| 148 tests pass incl. the 3 workflow tests | MET | `make test PY=<scratch venv>` -> `145 passed, 3 skipped in 197.60s` (proxy blocked `temporal.download` while the session was on the Default environment); after moving the session to environment `reg-rule-engine`: `pytest tests/integration/test_workflow.py -k "happy_path or self_approval or not_applicable"` -> `3 passed in 3.02s`. 145 + 3 = 148. |
+| Stack healthy (P0.4) | WAIVED by the owner 2026-12-10, until before P8; now a gate item of P7 | no Docker daemon in the web VM |
+| CI green | MET | run 48359588419 on `232f197` (current `main`): success; earlier green run 48358697363 |
+| Repo private | MET | `gh api repos/amjathhussain31/reg-rule-engine --jq '{private,visibility}'` -> `{"private":true,"visibility":"private"}` |
+| `ruff check .` | MET | `All checks passed!` |
+`invariant-guardian` on `97c8fc8...232f197`: PASS (no code under `services/` touched). Its should-fix items, not yet
+done (owner to decide): (1) `CLAUDE.md` push precondition has a loophole ("or you have told the owner exactly why
+they cannot"); (2) the "`docker compose config -q` passes" claim predates the `GRAFANA_ADMIN_PASSWORD` `:?` change,
+re-verify with the variable set; (3) `.gitignore` ignores `.env` but not `.env.*`. Minor: compose still has
+`dev-only-change-me` defaults for Keycloak/MinIO; `persist-credentials: false` on checkout still open; Dockerfile
+dependencies unpinned and separate from `pyproject.toml`.
+Owner confirmed 2026-12-10: GitHub ruleset on `main` (no deletion, no force push) exists; `GRAFANA_ADMIN_PASSWORD=`
+added to `.env.example`. Note: remote branch `claude/dreamy-planck-et43wp` (at `0767262`) still existed on 2026-12-10.
+
 ### P0.4 deferred: needs a machine with Docker
 The web VM has the Docker CLI but no daemon (`/var/run/docker.sock` missing), so the stack has never started.
 Done without Docker (2026-12-09): every image in `docker-compose.yml` and the `Dockerfile` is pinned to a version
@@ -211,6 +230,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-10 | P0 gate re-review, MinIO decision, Postgres plan | GO with the P0.4 waiver; 148 tests (145 + 3 workflow), CI green on `232f197`. ADR 0002 drafted (Proposed). Postgres 16 + `postgresql-16-pgvector` 0.6.0 installed and tested natively in the VM. Nothing pushed. |
 | 2026-12-09 | Web workflow adaptation (docs) | `44a01b4`: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. On `main` since `0767262`. |
 | 2026-12-09 | P0.3 | Passed: 3 workflow tests ran. First try skipped (proxy 403 on `temporal.download`); host then allowed. |
 | 2026-12-09 | P0.5 CI check | CI failed on `0767262` (pip install, flat-layout). Fix verified locally: clean venv, `pip install -e`, ruff, schemas, compose lint, 133 fast tests, 20 differential tests, pip-audit clean. Re-run on GitHub pending. |
