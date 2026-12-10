@@ -13,7 +13,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   1. Tags: `git push origin phase-0-done` and `phase-2-done` are refused by the sandbox proxy (HTTP 403 on tag refs), so
      no phase tag could be pushed from the web VM. `phase-0-done` exists locally only in a dead VM; recreate with
      `git tag phase-0-done 9f48ff5`. `phase-2-done`: owner to confirm (third re-check fixes are in, no 4th review run).
-  2. P3.1 provider choice (and `LLM_API_KEY`, zero-retention endpoint); P4 needs sample circulars; P6.4 and P8.1 need
+  2. P3.1 is decided (Groq, ADR 0004); still open: confirm its zero-retention terms; P4 needs sample circulars; P6.4 and P8.1 need
      `/decision`. These stop P3.4 onward, P4, P5, P6.4, P8.
 - **Needs owner approval:** P3.5 (OpenTelemetry = new dependency; or choose a dependency-free `/metrics`).
 - **Can continue without the owner, next in order:** finish P1.3 (privilege separation migration with a runtime role,
@@ -21,7 +21,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   need no provider (mutation tests for P3.3/P3.6), P4.2/P4.3 with synthetic text only, P6.5, P7.1 OPA policies.
 - **Environment:** Postgres 16 + pgvector must be started each VM (`pg_ctlcluster 16 main start`), role and db
   `regengine` (password `regengine`, dev only), `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
-  venv: `python3.12 -m venv /tmp/claude-0/venv && pip install -e ".[dev]"`. `LLM_API_KEY` not set. `temporal.download` is
+  venv: `python3.12 -m venv /tmp/claude-0/venv && pip install -e ".[dev]"`. `LLM_API_KEY` is set (Groq key, 56 chars, checked 2026-12-10). `temporal.download` is
   blocked in this session's environment (3 workflow tests skip: add the host to the allowlist).
 - **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
   contract tests pass for fakes and real.
@@ -221,7 +221,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - **Gate:** hash-identical reruns; known ground truth on seeded data; fuzz still zero disagreements
 
 ### P3 Model layer, cloud-only (spec 9, ADR 0001) - needs the provider choice
-- [ ] P3.1 `/decision`: cloud provider and its two model tiers; confirm zero data retention and region in the contract
+- [x] P3.1 `/decision`: cloud provider and its two model tiers; confirm zero data retention and region in the contract
+  Owner chose Groq (2026-12-10); ADR 0004. Zero retention / region NOT confirmed: models are `public`-only, `private_endpoint: false`.
+  OWNER: confirm Groq terms (zero retention, no training, region), then raise `classes` and `private_endpoint` in `routes.yaml`.
 - [x] P3.2 Gateway: response cache (partitioned by data class), retry with jitter, circuit breaker, health probes
   Evidence (2026-12-10): `pytest tests/integration/test_gateway_resilience.py` 18 passed; existing 27 gateway tests still green;
   `python tools/mutation_check_gateway_resilience.py` -> 13/13 caught. Health probes are passive (breaker state at
@@ -229,7 +231,10 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - [x] P3.3 `GatewayClient` for agents; error mapping to the 27.4 taxonomy
   Evidence (2026-12-10): `pytest tests/integration/test_gateway_client.py` -> 17 passed (real gateway app in-process + canned errors).
   Not run against a real provider (P3.4).
-- [ ] P3.4 Wire the cloud provider end to end (real calls for both tiers); key only in `.env`
+- [x] P3.4 Wire the cloud provider end to end (real calls for both tiers); key only in `.env`
+  Evidence (2026-12-10): `pytest tests/integration/test_gateway_live_groq.py` -> 3 passed with `LLM_API_KEY` set (real calls to
+  both tiers, audit has hashes and token counts only, critic forced to the other family, internal/restricted refused with no call).
+  The key is an environment variable here (not `.env`). Not run: the compose stack (gateway container needs the env var).
 - [ ] P3.5 OpenTelemetry metrics and traces on the gateway
   **SKIPPED, needs the owner:** adds `opentelemetry-api`/`-sdk` (new dependency, Apache-2.0: please approve), or choose a
   dependency-free alternative (JSON metrics at `/metrics`). Not started.

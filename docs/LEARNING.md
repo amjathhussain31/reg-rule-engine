@@ -160,3 +160,22 @@ every family: that is the right "result", not a harness error. Real model calls 
 1. Why does the report hash exclude latency? So two runs that behave the same compare equal; latency is noise.
 2. Why record an error as a verdict instead of raising? One unavailable model must not hide how the other did, and the
    error class (policy vs transient) is itself a finding.
+
+## P3.1 and P3.4 Groq as provider, first live calls (2026-12-10)
+**What and why.** The owner chose Groq. The gateway now has a real provider: `policies/models/routes.yaml` points at
+Groq's OpenAI-compatible endpoint with two tiers from two families (gpt-oss-120b strong, qwen3.8-27b fast), and a live
+test sends a trivial PUBLIC prompt to each tier through the gateway.
+**The careful part.** The config file used to say `private_endpoint: true` for the models. That flag means "the contract
+guarantees zero retention, no training and an approved region". Nobody has checked that for this Groq account, so I set
+it to false and allowed only `public` data. The result is deliberate: internal data gets `policy_unavailable` instead of
+being sent out on an unverified promise. When the owner confirms the terms, two lines change.
+**Alternatives.** (a) Keep `private_endpoint: true` as in the placeholder: faster, but asserts a fact we do not know.
+(b) Same family for both tiers: simpler, but then the critic could not be a different family.
+**Result.** `tests/integration/test_gateway_live_groq.py` (skipped without `LLM_API_KEY`): both tiers answer, the audit
+holds hashes and token counts but no prompt text and not the key, the critic can be forced onto the other family,
+internal and restricted data are refused without a provider call. Key checked by length only, never printed.
+**Teach-back.**
+1. Why is a model allowed for `public` only? Class rules decide what may leave the bank; with no confirmed contract the
+   only data that may go out is data that is already public.
+2. Why did the first live run fail with "Event loop is closed"? The adapter's async HTTP client belongs to one event
+   loop, and the test client created a new loop per call; keeping the client open in a `with` block shares one loop.

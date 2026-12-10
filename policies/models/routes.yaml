@@ -1,14 +1,15 @@
-# Cloud-only routing policy (ADR 0001). Model names are placeholders until P3.1 picks the provider and
-# the parity harness has evaluated the models. Tokens are sha256 hashes, never plaintext.
-# One provider, two model tiers. The endpoint must be an enterprise / private endpoint with zero data
-# retention in a region the bank approves: that is what private_endpoint: true asserts, so verify it in
-# the provider contract before setting it. Restricted data (raw transactions) never reaches any model.
+# Cloud-only routing policy (ADR 0001, provider chosen in ADR 0004: Groq). Tokens are sha256 hashes, never plaintext.
+# Groq is reached through the public OpenAI-compatible API with the owner's key. Zero data retention, no training and an
+# approved region are NOT confirmed in a contract yet, so `private_endpoint` stays false and the models are allowed for
+# PUBLIC data only: INTERNAL data finds no eligible model (policy_unavailable) until the owner confirms the contract and
+# raises both settings. Restricted data (raw transactions) never reaches any model.
+# Two tiers from two model families, so a critic can run with X-Exclude-Families = the author's family.
 providers:
-  cloud-1: {kind: openai_compatible, base_url: "https://REPLACE-WITH-PROVIDER-ENDPOINT", api_key_env: LLM_API_KEY, timeout_s: 120}
+  groq: {kind: openai_compatible, base_url: "https://api.groq.com/openai", api_key_env: LLM_API_KEY, timeout_s: 120}
 
 models:
-  cloud-strong: {provider: cloud-1, model_name: PLACEHOLDER-STRONG, family: provider-1-strong, location: cloud, status: approved, classes: [public, internal], private_endpoint: true}
-  cloud-fast:   {provider: cloud-1, model_name: PLACEHOLDER-FAST,   family: provider-1-fast,   location: cloud, status: approved, classes: [public, internal], private_endpoint: true}
+  cloud-strong: {provider: groq, model_name: openai/gpt-oss-120b, family: openai-gpt-oss, location: cloud, status: approved, classes: [public], private_endpoint: false}
+  cloud-fast:   {provider: groq, model_name: qwen/qwen3.8-27b,    family: qwen,           location: cloud, status: approved, classes: [public], private_endpoint: false}
 
 routes:
   applicability:     {candidates: [cloud-fast, cloud-strong]}
