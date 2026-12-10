@@ -638,3 +638,16 @@ login roles per service (gateway read-only on label tables; no agent INSERT on a
 test-only, production must log in as a member of `regengine_runtime` (add a RESET ROLE test); L2 audit trigger lock key uses
 `current_schema()` (use `TG_TABLE_SCHEMA`, needs a new migration); L4 no retry on 429 + whole-request deadline; L5-L8.
 Guardian report not yet delivered. The Postgres cluster was down in this VM (283 DB tests skipped in the last `make test-fast`).
+
+### Guardian review of P1.4-P3.6 (2026-12-10, on `b7acd7e`): BLOCK, one must-fix, now fixed
+- M1 (fork of the audit chain under REPEATABLE READ, reproduced as the runtime role): FIXED in migration 0007 (trigger refuses
+  non-READ COMMITTED, unique index on `prev_hash` NULLS NOT DISTINCT, lock key uses `TG_TABLE_SCHEMA` = also security L2), tests
+  `test_repeatable_read_writer_cannot_fork_the_chain` and `test_unique_index_allows_only_one_successor_per_prev_hash`;
+  `python tools/mutation_check_audit.py` 13/13 caught (the trigger's own lock is not mutated: redundant with the index, reasoned).
+  `DATABASE_URL=... make test-fast` -> 943 passed, 3 skipped (Temporal download blocked), ruff clean.
+- S1/S2 fixed with the security fixes (S2 caveat: `BaseException` also counts a cancellation as a provider failure; harmless but
+  could use `release_trial` for CancelledError). S3 FIXED (404 unknown_task and every unmapped 4xx are non-retryable).
+- STILL OPEN: S1 remainder (a try/except that always audits `outcome="error"` before re-raising), S4 (0006 docstring claim and
+  silent skip when the role is missing), S5/S6 and security M3/M4 (separate login roles per service; before P6), S7 (mutation
+  tools edit the repo in place, docstring corrected only for the audit tool), N1 (seq advances by 2), N5 (`parity.py` None content),
+  N6 (circuit-open detected by message text). Phase gate P1 still needs the owner to run `/gate-review`.

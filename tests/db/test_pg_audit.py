@@ -128,3 +128,32 @@ def test_connection_failure_does_not_echo_the_url():
     with pytest.raises(RuntimeError) as e:
         PostgresAuditLog("postgresql://u:SECRETPW@127.0.0.1:1/x")
     assert "SECRETPW" not in str(e.value)
+
+
+def test_repeatable_read_writer_cannot_fork_the_chain(log, db, pg_url, schema):
+    """Guardian M1: under REPEATABLE READ two writers used to both continue from the same head."""
+    log.append(ev(1))
+    head = log.head()
+    ins = ("INSERT INTO audit_event (ts, actor, actor_role, action, object_ref, prev_hash, event_hash) "
+           "VALUES (now(), 'a', 'r', 'case.received', 'circular:X', %s, %s)")
+    opts = f"-csearch_path={schema},public"
+    with psycopg.connect(pg_url, options=opts) as c1, psycopg.connect(pg_url, options=opts) as c2:
+        for c in (c1, c2):
+            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            c.execute("SELECT count(*) FROM audit_event")
+        with pytest.raises(psycopg.errors.RaiseException):
+            c1.execute(ins, (head, "sha256:" + "a" * 64))
+    assert log.verify().ok and log.verify().count == 1
+
+
+def test_unique_index_allows_only_one_successor_per_prev_hash(log, db):
+    log.append(ev(1))
+    db.execute("ALTER TABLE audit_event DISABLE TRIGGER audit_event_chain")  # owner-level: the index must still hold
+    ins = ("INSERT INTO audit_event (ts, actor, actor_role, action, object_ref, prev_hash, event_hash) "
+           "VALUES (now(), 'a', 'r', 'case.received', 'circular:X', %s, %s)")
+    prev_of_last = log.head()
+    db.execute(ins, (prev_of_last, "sha256:" + "a" * 64))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute(ins, (prev_of_last, "sha256:" + "c" * 64))
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        db.execute(ins, (None, "sha256:" + "d" * 64))  # a second genesis event

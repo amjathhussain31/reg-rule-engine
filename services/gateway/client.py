@@ -16,6 +16,8 @@ _BY_CODE: dict[str, type[errors.ContractError]] = {
     "unlabelled_input": errors.PolicyViolation,
     "restricted_data": errors.PolicyViolation,
     "task_not_allowed": errors.PolicyViolation,
+    "unknown_task": errors.PolicyViolation,
+    "too_many_artifacts": errors.SchemaFailure,
     "unauthenticated": errors.PolicyViolation,
     "budget_exceeded": errors.PolicyViolation,
     "missing_headers": errors.SchemaFailure,
@@ -79,6 +81,8 @@ class HttpGatewayClient:
                 cls = errors.PolicyViolation
             elif resp.status_code == 503:
                 cls = errors.PolicyUnavailable
+            elif 400 <= resp.status_code < 500:  # any other 4xx is a caller or policy error: never retried
+                cls = errors.PolicyViolation
             else:
                 cls = errors.TransientProviderError
         return cls(f"gateway {resp.status_code} {code}: {message}".strip())

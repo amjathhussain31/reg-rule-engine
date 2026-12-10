@@ -90,6 +90,9 @@ def _canned(status, body=None, headers=None):
     (400, "bad_request", errors.SchemaFailure),
     (403, "something_new", errors.PolicyViolation),   # unknown code: by status, fail closed
     (500, "boom", errors.TransientProviderError),
+    (404, "unknown_task", errors.PolicyViolation),     # guardian S3: never retried
+    (404, "nobody_knows", errors.PolicyViolation),     # any unmapped 4xx is non-retryable
+    (409, "weird", errors.PolicyViolation),
 ])
 def test_error_mapping(status, code, exc):
     with pytest.raises(exc) as e:
