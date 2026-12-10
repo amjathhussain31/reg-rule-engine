@@ -8,9 +8,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Phase:** P1 Contracts and data layer. P0 closed 2026-12-10 (gate GO, P0.4 waived until before P8). Tag
   `phase-0-done` approved by the owner and created LOCALLY at `9f48ff5`; it is not pushed (the permissions allow only
   `git push origin HEAD:main`): run `git push origin phase-0-done` yourself.
-- **Next task:** P1.2 PostgreSQL schema + Alembic migrations (section 12 tables). Needs Alembic and a Postgres
-  driver (psycopg or similar): run `/decision` first. Postgres 16 + pgvector 0.6.0 run natively in the web VM once the
-  setup-script lines are in the environment (see Waiting on the owner).
+- **Next task:** P2.2 `RuleService.diff` and conflict analysis (then the P2 gate review). P1.3 (Postgres Registry) is
+  the next P1 task. P1.2, P2.3 to P2.5 and P2.1 are done.
 - **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
   contract tests pass for fakes and real. P1.1 supplies the fake side of the contract tests.
 
@@ -81,7 +80,12 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Gate:** lineage query clause -> deployment works on test data; tamper test fails verification; contract tests pass for fakes and real
 
 ### P2 DSL completion, backtest and impact (spec 6, 5.4)
-- [ ] P2.1 Linter: overlap, shadowing, unreachable, unbounded window (positive and negative tests)
+- [x] P2.1 Linter: overlap, shadowing, unreachable, unbounded window (positive and negative tests)
+  Evidence (2026-12-10): `pytest tests/unit/test_lint.py` -> 45 passed (positive and negative per check, plus a
+  soundness test that runs the real Python evaluator on generated data: an "unreachable" rule never fires, a
+  "shadowed" rule fires only where the other rule fires); `make test-fast` -> `467 passed, 54 skipped, 15 deselected`
+  (54 = DB tests, no `DATABASE_URL`); `ruff check .` clean; `make fuzz SEED=21` -> DISAGREEMENTS: 0 (no DSL file
+  touched); `python tools/mutation_check_lint.py` -> `17/17 caught`. Not yet reviewed by the guardian (P2 gate).
 - [ ] P2.2 `RuleService.diff` and conflict analysis against existing rules
 - [x] P2.3 Snapshot store: Parquet, masking, snapshot hash
   Evidence (2026-12-10): `tests/unit/test_snapshot_store.py` in `make test` -> 490 passed; `python
@@ -306,6 +310,17 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
   8. Once released, pin migration file hashes in a test (forward-only today means only "no downgrade").
   9. Licences of psycopg-pool, psycopg-binary, Mako, MarkupSafe, typing-extensions are still unverified (LICENSES.md).
 
+### P2.1 notes (2026-12-10)
+- `services/rules/lint.py` (no guarded file touched) and `services/rules/service.py` (`LocalRuleService.validate`, fills
+  `ValidationReport.lint`; an UNREACHABLE finding is an error and makes `ok` False, all others are warnings).
+- Sound but incomplete: only conjunctions of simple tests on one field are understood (`||`, `!`, arithmetic and
+  functions are ignored and the region is marked inexact). Overlap and shadowing need both rules exact and without an
+  aggregate; rules with aggregates are compared only for an identical condition (DUPLICATE_RULE). `!` is never used to
+  prove anything because `!(x > 5)` is true for NULL (spec 6.5).
+- Assumption [A]: windows of 30 days or more are flagged UNBOUNDED_WINDOW (the schema already caps windows at 90 days).
+- Numbers are treated as reals: a gap smaller than the field's scale is not reported as unreachable (no false alarm),
+  but an OVERLAP may in that rare case be reported when no representable value fits.
+
 ### P2.3 to P2.5 notes (2026-12-10)
 - **Owner decision:** non-synthetic snapshots get label RESTRICTED (spec 5.1) and can only be raised, never lowered. The
   backtest report inherits it. If reports must be shown at a lower label, a declassification rule is needed.
@@ -367,6 +382,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-10 | P2.1 linter | `test_lint.py` 45 passed; `make test-fast` 467 passed; ruff clean; fuzz seed 21: 0 disagreements; lint mutations 17/17 caught. Not pushed. |
 | 2026-12-10 | P1.2, P2.3 to P2.5 | `make test` 490 passed (DB on); schema mutations 39/39, backtest mutations 42/42; fuzz seed 11: 0 disagreements; ruff, schemas, compose lint ok. CI not run. Committed, not pushed. |
 | 2026-12-10 | P1.1 contracts | `make test-fast` 363 passed, ruff clean, schemas current (also under pydantic 2.13.5); mutation check 28/28 caught. Guardian reviews 1, 2 and 3 BLOCK (all findings fixed with tests); review 4 PASS, no must-fix, 6 smaller items recorded in Notes. |
 | 2026-12-10 | P0 gate re-review, MinIO decision, Postgres plan | GO with the P0.4 waiver; 148 tests (145 + 3 workflow), CI green on `232f197`. ADR 0002 drafted (Proposed). Postgres 16 + `postgresql-16-pgvector` 0.6.0 installed and tested natively in the VM. Nothing pushed. |
