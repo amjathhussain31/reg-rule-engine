@@ -132,6 +132,10 @@ class Resilience:
                     br.record_failure()
                     raise
                 await self.sleep(self.delay(attempt))
+            except BaseException:
+                # anything else (bug, bad provider JSON, cancellation) must not leave a half-open trial stuck
+                br.record_failure()
+                raise
             else:
                 br.record_success()
                 return result

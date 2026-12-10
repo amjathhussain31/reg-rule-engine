@@ -629,3 +629,12 @@ The last `inspect` line prints each image's digest; record versions and digests 
 | 2026-12-09 | P0 gate review | NO-GO. `make test` 148 passed in 216.27s; CI red on `0767262` (fix pending push); repo is public; security-reviewer BLOCK (2 High, verified); invariant-guardian PASS. |
 | 2026-12-09 | P0 security fixes | Applied the 4 approved fixes; docs aligned to straight-to-main. 11 bypass commands DENIED through the real permission check (one rule fixed after its first probe failed). P0 gate re-run and the CI run on GitHub pending. |
 | 2026-12-09 | P0.5 CI | Pushed `f4cd514` to `main`; run 48358697363 green (fast, differential, supply-chain). Only P0.4 (stack healthy, needs Docker) is left before the gate can be GO. |
+
+### Security review of P1.4-P3.6 (2026-12-10, on `b7acd7e`): PASS, no High/Critical
+Fixed (tests in `test_gateway_resilience.py`): M1 breaker stuck half-open on a non-ProviderError (and adapter now maps
+TypeError/AttributeError), L1 `max_tokens` must be an int 1..32768 (400 + audit record), M2 partial (max 50 artefacts, deduped),
+L3 live test no longer prints the key on failure. STILL OPEN: M2 batched/off-loop label lookup with a deadline; M3 separate
+login roles per service (gateway read-only on label tables; no agent INSERT on approval/deployment/snapshot_pin); M4 `role=` is
+test-only, production must log in as a member of `regengine_runtime` (add a RESET ROLE test); L2 audit trigger lock key uses
+`current_schema()` (use `TG_TABLE_SCHEMA`, needs a new migration); L4 no retry on 429 + whole-request deadline; L5-L8.
+Guardian report not yet delivered. The Postgres cluster was down in this VM (283 DB tests skipped in the last `make test-fast`).

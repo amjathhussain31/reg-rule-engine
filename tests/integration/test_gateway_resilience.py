@@ -235,3 +235,42 @@ def test_cached_answer_is_only_served_for_the_model_that_produced_it():
     # cloud-strong is first in the route: it must be asked (its slot has no entry), not served local's cached text
     assert second.headers["X-Model-Used"] == "cloud-strong"
     assert second.json()["choices"][0]["message"]["content"].endswith(":C1")
+
+
+# ---- security review fixes (M1, L1) --------------------------------------------------------------------------------
+def test_unexpected_exception_in_half_open_trial_does_not_stick_the_breaker():
+    clk = Clock()
+    res = Resilience(retries=0, breaker_threshold=1, breaker_reset_s=10.0, clock=clk)
+
+    async def fail():
+        raise ProviderError("x", retryable=True)
+
+    async def boom():
+        raise TypeError("provider sent a list")
+
+    with pytest.raises(ProviderError):
+        asyncio.run(res.call("m", fail))
+    clk.t = 11.0
+    with pytest.raises(TypeError):
+        asyncio.run(res.call("m", boom))
+    assert res.breaker("m").state == "open"   # trial counted as a failure, not stuck half-open
+    clk.t = 25.0
+    assert res.breaker("m").state == "half_open" and res.breaker("m").allow()  # a new trial is possible later
+
+
+@pytest.mark.parametrize("bad", [[1], "5", 0, -1, 10**9, True, 1.5])
+def test_bad_max_tokens_is_a_400_with_an_audit_record(bad):
+    rig = Rig(Resilience(cache=ResponseCache()))
+    r = rig.client.post("/v1/chat/completions", headers={
+        "Authorization": f"Bearer {TOKEN}", "X-Case-Id": "c1", "X-Task": "extraction", "X-Input-Artifacts": "pub"},
+        json={"messages": [{"role": "user", "content": "hi"}], "max_tokens": bad})
+    assert r.status_code == 400 and rig.n_calls() == 0
+    assert len(rig.audit.records) == 1
+
+
+def test_too_many_input_artifacts_is_refused_and_duplicates_are_merged():
+    rig = Rig(Resilience())
+    assert rig.call(artifacts=",".join(["pub"] * 80)).status_code == 200      # duplicates merge to one
+    many = ",".join(f"a{i}" for i in range(51))
+    r = rig.call(artifacts=many)
+    assert r.status_code == 400 and r.json()["error"]["code"] == "too_many_artifacts"

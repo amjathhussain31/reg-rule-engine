@@ -115,6 +115,10 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
         if not artifacts:
             return finish(_error(403, "unlabelled_input", "X-Input-Artifacts is required: every prompt must name "
                                  "its labelled inputs"), reason="no input artifacts")
+        artifacts = list(dict.fromkeys(artifacts))
+        if len(artifacts) > 50:
+            return finish(_error(400, "too_many_artifacts", "at most 50 input artefacts per request"),
+                          reason="too many artifacts")
         try:
             looked_up = [labels.get(a) for a in artifacts]
         except LabelStoreUnavailable:
@@ -150,6 +154,10 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
 
         rec.input_hash = _sha(messages)
         max_tokens = body.get("max_tokens")
+        if max_tokens is not None and (isinstance(max_tokens, bool) or not isinstance(max_tokens, int)
+                                       or not 1 <= max_tokens <= 32768):
+            return finish(_error(400, "bad_request", "max_tokens must be an integer from 1 to 32768"),
+                          reason="bad max_tokens")
         chain: list[str] = []
         for mid in candidates:
             m = cfg.models[mid]

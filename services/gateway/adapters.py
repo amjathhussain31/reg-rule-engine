@@ -51,7 +51,7 @@ class OpenAICompatibleAdapter(ProviderAdapter):
         try:
             data = resp.json()
             return ProviderResult(data["choices"][0]["message"]["content"], data.get("usage", {}))
-        except (KeyError, IndexError, ValueError) as e:
+        except (KeyError, IndexError, ValueError, TypeError, AttributeError) as e:
             raise ProviderError(f"{self.id}: malformed response", retryable=False) from e
 
 
