@@ -30,4 +30,9 @@ if os.environ.get("DATABASE_URL"):
     labels = RegistryLabelStore(PostgresRegistry(os.environ["DATABASE_URL"]))
 else:  # development only: no database configured
     labels = InMemoryLabelStore({k: Label.parse(v) for k, v in json.loads(os.environ.get("LABELS_JSON", "{}")).items()})
-app = create_app(cfg, labels, adapters, JsonlAuditSink(os.environ.get("AUDIT_LOG", "audit-logs/gateway.jsonl")))
+from .resilience import Resilience, ResponseCache  # noqa: E402
+
+resilience = Resilience(retries=int(os.environ.get("GATEWAY_RETRIES", "2")),
+                        cache=ResponseCache() if os.environ.get("GATEWAY_CACHE", "1") == "1" else None)
+app = create_app(cfg, labels, adapters, JsonlAuditSink(os.environ.get("AUDIT_LOG", "audit-logs/gateway.jsonl")),
+                 resilience)

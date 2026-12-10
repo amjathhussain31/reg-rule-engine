@@ -108,3 +108,21 @@ storing the head outside the database is open (P7/P9).
    event 1 leaves every hash valid.
 2. Why does the chain not protect against a full rewrite? Hashes are public computations; only a copy of the newest
    hash kept out of the writer's reach exposes a rewritten history.
+
+## P3.2 Gateway resilience: retry, circuit breaker, partitioned cache (2026-12-10)
+**What and why.** Model providers fail and slow down. The gateway must keep working without ever loosening the rule
+"only approved models for this data class" (invariants: restricted data never reaches a model; failover never crosses
+a data class). So everything new only decides HOW to walk the list the policy already approved.
+**Alternatives.** (a) Retry inside the adapters: hides failures from the breaker. (b) One global breaker: one bad model
+would shut the others. (c) A cache keyed only by prompt: it could answer an INTERNAL request with an answer stored
+for PUBLIC. Chosen: breaker per model, bounded full-jitter retry on the same model, cache keyed by data class AND model.
+**Plan.** `services/gateway/resilience.py` + wiring in `app.py` (not a guarded file; `policy.py`/`config.py` untouched,
+so new settings are constructor arguments, env vars in `serve.py`). Defaults of `create_app` keep the old behaviour
+(no retry, no cache); `serve.py` turns retries (2) and cache on. Tests: 18 in `test_gateway_resilience.py`;
+`tools/mutation_check_gateway_resilience.py` 13/13 caught (two first-run survivors showed the cache-partition test was
+too weak: the leak only exists for a model allowed in two classes, so I added exactly that test).
+**Not done.** Active health probes (today: passive, from the breaker, at `/v1/health/models`); the token budget is still in memory.
+**Teach-back.**
+1. Why is the cache hit checked after the policy check and keyed by model? Policy decides who may answer; the cache
+   only skips a call. If the key lacked the model, text from model A could be served as if model B had written it.
+2. Why does a non-retryable error not trip the breaker? It means OUR request was bad, not that the model is unhealthy.

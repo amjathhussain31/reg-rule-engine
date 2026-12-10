@@ -215,7 +215,10 @@ Tag pushes are blocked by the web proxy (HTTP 403), so Claude only records them.
 
 ### P3 Model layer, cloud-only (spec 9, ADR 0001) - needs the provider choice
 - [ ] P3.1 `/decision`: cloud provider and its two model tiers; confirm zero data retention and region in the contract
-- [ ] P3.2 Gateway: response cache (partitioned by data class), retry with jitter, circuit breaker, health probes
+- [x] P3.2 Gateway: response cache (partitioned by data class), retry with jitter, circuit breaker, health probes
+  Evidence (2026-12-10): `pytest tests/integration/test_gateway_resilience.py` 18 passed; existing 27 gateway tests still green;
+  `python tools/mutation_check_gateway_resilience.py` -> 13/13 caught. Health probes are passive (breaker state at
+  `/v1/health/models`); active probes need a real provider (P3.4). Budget counter still in memory.
 - [ ] P3.3 `GatewayClient` for agents; error mapping to the 27.4 taxonomy
 - [ ] P3.4 Wire the cloud provider end to end (real calls for both tiers); key only in `.env`
 - [ ] P3.5 OpenTelemetry metrics and traces on the gateway

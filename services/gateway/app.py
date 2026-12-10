@@ -23,6 +23,7 @@ from .adapters import ProviderAdapter, ProviderError
 from .audit import AuditRecord, AuditSink
 from .config import GatewayConfig
 from .policy import Denied, eligible_models
+from .resilience import Resilience
 
 
 class LabelStoreUnavailable(Exception):
@@ -49,8 +50,18 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"code": code, "message": message}})
 
 
+def _ok(call_id: str, model_name: str, content: str, usage: dict, mid: str, data_class: str,
+        chain: list[str]) -> JSONResponse:
+    payload = {"id": call_id, "object": "chat.completion", "model": model_name,
+               "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": content}}],
+               "usage": usage}
+    return JSONResponse(content=payload, headers={
+        "X-Model-Used": mid, "X-Data-Class": data_class, "X-Failover-Chain": ",".join(chain)})
+
+
 def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, ProviderAdapter],
-               audit: AuditSink) -> FastAPI:
+               audit: AuditSink, resilience: Resilience | None = None) -> FastAPI:
+    res = resilience or Resilience()
     app = FastAPI(title="Model Gateway", version="0.1.0")
     spent: dict[str, int] = {}  # case_id -> tokens used (in-memory for Sprint 1; Postgres later)
 
@@ -66,6 +77,12 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
     @app.get("/healthz")
     async def healthz():
         return {"status": "ok", "deployment_mode": cfg.global_.deployment_mode}
+
+    @app.get("/v1/health/models")
+    async def model_health(authorization: str | None = Header(default=None)):
+        if authenticate(authorization) is None:
+            return _error(401, "unauthenticated", "invalid or missing service token")
+        return {"breakers": res.health(), "cache_entries": res.cache.size() if res.cache else 0}
 
     @app.post("/v1/chat/completions")
     async def chat(request: Request,
@@ -132,28 +149,32 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
                           outcome="budget_exceeded", reason="budget")
 
         rec.input_hash = _sha(messages)
+        max_tokens = body.get("max_tokens")
         chain: list[str] = []
         for mid in candidates:
             m = cfg.models[mid]
+            cache_key = (x_task, mid, rec.input_hash, max_tokens, cfg.global_.temperature)
+            if res.cache is not None:
+                hit = res.cache.get(rec.data_class, cache_key)
+                if hit is not None:  # same data class, same approved model: no provider call, no tokens spent
+                    chain.append(f"{mid}:cache")
+                    return finish(_ok(call_id, m.model_name, hit[0], hit[1], mid, rec.data_class, chain),
+                                  outcome="ok", model_used=mid, provider=m.provider, failover_chain=chain,
+                                  output_hash=_sha(hit[0]), tokens=0, reason=None)
             try:
-                result = await adapters[m.provider].complete(
-                    m.model_name, messages, cfg.global_.temperature, body.get("max_tokens"))
+                result = await res.call(mid, lambda m=m: adapters[m.provider].complete(
+                    m.model_name, messages, cfg.global_.temperature, max_tokens))
             except ProviderError as e:
-                chain.append(f"{mid}:failed")
+                chain.append(f"{mid}:{'circuit_open' if 'circuit open' in str(e) else 'failed'}")
                 rec.reason = str(e)
                 continue
             chain.append(f"{mid}:ok")
             tokens = int(result.usage.get("total_tokens", 0))
             spent[x_case_id] = spent.get(x_case_id, 0) + tokens
-            payload = {
-                "id": call_id, "object": "chat.completion", "model": m.model_name,
-                "choices": [{"index": 0, "finish_reason": "stop",
-                             "message": {"role": "assistant", "content": result.content}}],
-                "usage": result.usage,
-            }
-            resp = JSONResponse(content=payload, headers={
-                "X-Model-Used": mid, "X-Data-Class": rec.data_class, "X-Failover-Chain": ",".join(chain)})
-            return finish(resp, outcome="ok", model_used=mid, provider=m.provider, failover_chain=chain,
+            if res.cache is not None:
+                res.cache.put(rec.data_class, cache_key, result.content, result.usage)
+            return finish(_ok(call_id, m.model_name, result.content, result.usage, mid, rec.data_class, chain),
+                          outcome="ok", model_used=mid, provider=m.provider, failover_chain=chain,
                           output_hash=_sha(result.content), tokens=tokens, reason=None)
         return finish(_error(502, "all_providers_failed", "every allowed provider failed"),
                       outcome="all_providers_failed", failover_chain=chain)
