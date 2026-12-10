@@ -5,13 +5,24 @@ Plan and build guide: `docs/BUILD_PLAN.md`. Spec: `docs/MASTER_CONTEXT.md` (sect
 Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
-- **Phase:** P1 Contracts and data layer. P0 closed 2026-12-10 (gate GO, P0.4 waived until before P8). Tag
-  `phase-0-done` approved by the owner and created LOCALLY at `9f48ff5`; it is not pushed (the permissions allow only
-  `git push origin HEAD:main`): run `git push origin phase-0-done` yourself.
-- **Next task:** the owner confirms the P2 gate (see "P2 gate review" in Notes) and the tag `phase-2-done`; then P1.3
-  (Postgres Registry). P1.2 and P2.1 to P2.5 are built; the gate-review fixes are committed after "push".
+- **Phase:** P1 nearly done (P1.1, P1.2, P1.4, P1.5 ticked; P1.3 core built, see its line). P2 built, gate not closed.
+- **Session 2026-12-10 (autonomous):** built P1.4 and P1.5, fixed the third `dsl-semantics` re-check (L1, D1). CI for
+  `d644b1f` and `9c00e31` was still `in_progress` when the session ended: CHECK IT FIRST (red CI is the next task).
+- **Blocked on the owner (cannot be done autonomously):**
+  1. Tags: `git push origin phase-0-done` and `phase-2-done` are refused by the sandbox proxy (HTTP 403 on tag refs), so
+     no phase tag could be pushed from the web VM. `phase-0-done` exists locally only in a dead VM; recreate with
+     `git tag phase-0-done 9f48ff5`. `phase-2-done`: owner to confirm (third re-check fixes are in, no 4th review run).
+  2. P3.1 provider choice (and `LLM_API_KEY`, zero-retention endpoint); P4 needs sample circulars; P6.4 and P8.1 need
+     `/decision`. These stop P3.4 onward, P4, P5, P6.4, P8.
+- **Can continue without the owner, next in order:** finish P1.3 (privilege separation migration with a runtime role,
+  list in P1.3 notes), P1 gate-review, then P3.2, P3.3, P3.5, P3.6 (gateway work needing no real provider), P4.2/P4.3
+  with synthetic text only, P6.5, P7.1 OPA policies.
+- **Environment:** Postgres 16 + pgvector must be started each VM (`pg_ctlcluster 16 main start`), role and db
+  `regengine` (password `regengine`, dev only), `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
+  venv: `python3.12 -m venv /tmp/claude-0/venv && pip install -e ".[dev]"`. `LLM_API_KEY` not set. `temporal.download` is
+  blocked in this session's environment (3 workflow tests skip: add the host to the allowlist).
 - **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
-  contract tests pass for fakes and real. P1.1 supplies the fake side of the contract tests.
+  contract tests pass for fakes and real.
 
 ## Working mode
 - **Autonomous mode since 2026-12-10 (owner decision):** no waiting for "go" or "push". Loop, push conditions, CI check,
