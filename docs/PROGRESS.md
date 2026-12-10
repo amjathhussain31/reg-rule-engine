@@ -6,17 +6,19 @@ Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
 - **Phase:** P1 nearly done (P1.1, P1.2, P1.4, P1.5 ticked; P1.3 core built, see its line). P2 built, gate not closed.
-- **Session 2026-12-10 (autonomous):** built P1.4 and P1.5, fixed the third `dsl-semantics` re-check (L1, D1). CI for
-  `d644b1f` and `9c00e31` was still `in_progress` when the session ended: CHECK IT FIRST (red CI is the next task).
+- **Session 2026-12-10 (autonomous), done:** P1.4, P1.5, the dsl-semantics third re-check fixes, P3.2, P3.3, P3.6; tag rule
+  changed (tags are recorded, never pushed). CI runs for `9b23fca`, `dd2e0b9`, `7a849a0` were `in_progress` at the end:
+  CHECK THEM FIRST. Earlier `database` runs hit the 30 min limit in the schema mutation step (fixed in `7a849a0`, see "CI note").
 - **Blocked on the owner (cannot be done autonomously):**
   1. Tags: `git push origin phase-0-done` and `phase-2-done` are refused by the sandbox proxy (HTTP 403 on tag refs), so
      no phase tag could be pushed from the web VM. `phase-0-done` exists locally only in a dead VM; recreate with
      `git tag phase-0-done 9f48ff5`. `phase-2-done`: owner to confirm (third re-check fixes are in, no 4th review run).
   2. P3.1 provider choice (and `LLM_API_KEY`, zero-retention endpoint); P4 needs sample circulars; P6.4 and P8.1 need
      `/decision`. These stop P3.4 onward, P4, P5, P6.4, P8.
+- **Needs owner approval:** P3.5 (OpenTelemetry = new dependency; or choose a dependency-free `/metrics`).
 - **Can continue without the owner, next in order:** finish P1.3 (privilege separation migration with a runtime role,
-  list in P1.3 notes), P1 gate-review, then P3.2, P3.3, P3.5, P3.6 (gateway work needing no real provider), P4.2/P4.3
-  with synthetic text only, P6.5, P7.1 OPA policies.
+  list in P1.3 notes), then the P1 gate-review (record tag `phase-1-done` locally + in the Tags table), P3 gate items that
+  need no provider (mutation tests for P3.3/P3.6), P4.2/P4.3 with synthetic text only, P6.5, P7.1 OPA policies.
 - **Environment:** Postgres 16 + pgvector must be started each VM (`pg_ctlcluster 16 main start`), role and db
   `regengine` (password `regengine`, dev only), `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
   venv: `python3.12 -m venv /tmp/claude-0/venv && pip install -e ".[dev]"`. `LLM_API_KEY` not set. `temporal.download` is
