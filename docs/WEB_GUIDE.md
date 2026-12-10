@@ -12,7 +12,7 @@ claude.ai/code instead. Rules for Claude live in `CLAUDE.md`; this file explains
   `main` after every task with `git push origin HEAD:main` (fast-forward only, never force). The branch itself is not
   pushed. There is no PR. The environment's own Stop hook nags about unpushed commits on the session branch; that
   message is not a reason to push the branch.
-- `.claude/settings.json` allows two kinds of push, `git push origin HEAD:main` and `git push origin phase-*-done`
+- `.claude/settings.json` allows `git push origin HEAD:main` (a `phase-*-done` tag push is also allowed by settings but the web proxy returns 403 for it)
   (phase tags); anything else prompts you.
   Denied outright: force flags in any position, `--delete`/`-d`, `:refspec`, `+refspec`, `--all`, `--mirror`, and
   `git diff|log|show --output=` (it could overwrite a guarded file). These are text patterns, not a wall: for
@@ -38,7 +38,7 @@ Claude does not wait for "go" or "push". It works through the unticked tasks in 
    `git pull --rebase origin main`, reruns the tests and pushes again.
 6. **Check CI.** A red run is the next task. Your review is afterwards: read the commits, the CI runs and
    `docs/LEARNING.md`. Fix forward, or `git revert`.
-7. **End of a phase.** `/gate-review`. GO: Claude tags `phase-N-done` and pushes the tag. NO-GO: it fixes what the
+7. **End of a phase.** `/gate-review`. GO: Claude tags `phase-N-done` locally and lists the name and full SHA in PROGRESS.md ("Tags for the owner to create on GitHub"); the web proxy blocks tag pushes, so you create them. NO-GO: it fixes what the
    review found, or stops and asks if that needs your decision.
 8. **Small decisions** are made by Claude and written to `docs/PROGRESS.md` with the reason.
 

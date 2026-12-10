@@ -39,8 +39,10 @@ next one. The owner reviews commits, CI and `docs/LEARNING.md` afterwards.
    the same problem, stop and ask the owner. Fast-forward only: never force-push, never delete or rewrite `main`.
    If the push is rejected because `main` moved: `git pull --rebase origin main`, rerun the tests, push again.
 6. **Check CI** on the pushed commit. If it is red, fixing it is the next task, before anything new.
-7. **End of a phase**: run `/gate-review`. GO: create the tag `phase-N-done` and push it
-   (`git push origin phase-N-done`). NO-GO: fix what it found. If that needs one of the owner's decisions, stop and ask.
+7. **End of a phase**: run `/gate-review`. GO: create the tag `phase-N-done` LOCALLY (`git tag phase-N-done <sha>`),
+   record the tag name and full SHA in `docs/PROGRESS.md` under "Tags for the owner to create on GitHub", and carry on
+   with the next phase. Never push tags: the web proxy blocks tag pushes (HTTP 403), so do not try or retry. NO-GO:
+   fix what it found. If that needs one of the owner's decisions, stop and ask.
 8. **Decide the small things yourself.** Record each decision and its reason in `docs/PROGRESS.md` and keep going.
 9. **Context nearly full**: run `/handoff` and tell the owner to start a new session with
    "Continue from docs/PROGRESS.md in autonomous mode."

@@ -24,6 +24,14 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
   contract tests pass for fakes and real.
 
+## Tags for the owner to create on GitHub
+Tag pushes are blocked by the web proxy (HTTP 403), so Claude only records them. Create each with
+`git tag <name> <sha> && git push origin <name>` from your machine (`git fetch origin main` first).
+| Tag | Full SHA | Status |
+|---|---|---|
+| `phase-0-done` | `9f48ff53ced37065705f4c8d1d9a4ef5d04a9e2d` (owner-approved 2026-12-10) | not on GitHub |
+| `phase-2-done` | not created: the owner's condition (both reviewers pass) is still open | pending your decision |
+
 ## Working mode
 - **Autonomous mode since 2026-12-10 (owner decision):** no waiting for "go" or "push". Loop, push conditions, CI check,
   phase tags and the short list of stop-and-ask triggers are in `CLAUDE.md`; explanations and teach-back questions go
@@ -43,7 +51,7 @@ Evidence rule: a task is ticked only with the command that proved it.
 - Add the PostgreSQL + pgvector lines to the environment setup script (P1.2): `apt-get install -y postgresql-16
   postgresql-16-pgvector`, start the cluster with `pg_ctlcluster 16 main start`, create role/db `regengine` and
   `CREATE EXTENSION vector` (tested by hand in the VM on 2026-12-10; the script as a whole was not run).
-- Push the local tag: `git push origin phase-0-done`.
+- Create the tags listed under "Tags for the owner to create on GitHub".
 - Guardian should-fix items from the P0 review still open: `CLAUDE.md` push-rule loophole, the compose-config claim
   re-check, `.gitignore` for `.env.*`.
 
