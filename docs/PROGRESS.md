@@ -8,8 +8,8 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Phase:** P1 Contracts and data layer. P0 closed 2026-12-10 (gate GO, P0.4 waived until before P8). Tag
   `phase-0-done` approved by the owner and created LOCALLY at `9f48ff5`; it is not pushed (the permissions allow only
   `git push origin HEAD:main`): run `git push origin phase-0-done` yourself.
-- **Next task:** P2.2 `RuleService.diff` and conflict analysis (then the P2 gate review). P1.3 (Postgres Registry) is
-  the next P1 task. P1.2, P2.3 to P2.5 and P2.1 are done.
+- **Next task:** the P2 gate review (`/gate-review P2`). Then P1.3 (Postgres Registry). P1.2 and P2.1 to P2.5 are
+  built; the P2 gate evidence is not yet collected.
 - **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
   contract tests pass for fakes and real. P1.1 supplies the fake side of the contract tests.
 
@@ -75,6 +75,10 @@ Evidence rule: a task is ticked only with the command that proved it.
   (needs a push). Guardian reviews 1 to 3 BLOCK, all findings fixed with tests; NO re-review of the final state.
   Open items for P1.3 and the owner: see "P1.2 notes".
 - [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
+  Also needed (found in P2.2): the `Registry` protocol has no "list rules" method (live and draft rules by queue or
+  status), so `LocalRuleService` takes the existing rules from the caller for its overlap, shadowing and conflict
+  checks. Add `list_rules(...)` to the protocol, the fake, the ICD-1 suite and the Postgres Registry, then let the
+  service read them itself.
 - [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
 - [ ] P1.5 Hash-chained audit log + verifier
 - **Gate:** lineage query clause -> deployment works on test data; tamper test fails verification; contract tests pass for fakes and real
@@ -86,7 +90,11 @@ Evidence rule: a task is ticked only with the command that proved it.
   "shadowed" rule fires only where the other rule fires); `make test-fast` -> `467 passed, 54 skipped, 15 deselected`
   (54 = DB tests, no `DATABASE_URL`); `ruff check .` clean; `make fuzz SEED=21` -> DISAGREEMENTS: 0 (no DSL file
   touched); `python tools/mutation_check_lint.py` -> `17/17 caught`. Not yet reviewed by the guardian (P2 gate).
-- [ ] P2.2 `RuleService.diff` and conflict analysis against existing rules
+- [x] P2.2 `RuleService.diff` and conflict analysis against existing rules
+  Evidence (2026-12-10): `pytest tests/unit/test_diff.py` -> 14 passed; `make test-fast` -> `481 passed, 54 skipped,
+  15 deselected` (54 = DB tests, no `DATABASE_URL`); `ruff check .` clean; `make check-schemas` up to date; `make fuzz
+  SEED=31` -> DISAGREEMENTS: 0 (no DSL file touched); `python tools/mutation_check_diff.py` -> `17/17 caught`.
+  Not yet reviewed by the guardian (P2 gate).
 - [x] P2.3 Snapshot store: Parquet, masking, snapshot hash
   Evidence (2026-12-10): `tests/unit/test_snapshot_store.py` in `make test` -> 490 passed; `python
   tools/mutation_check_backtest.py` -> `42/42 caught` (covers P2.3 to P2.5).
@@ -321,6 +329,18 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
 - Numbers are treated as reals: a gap smaller than the field's scale is not reported as unreachable (no false alarm),
   but an OVERLAP may in that rare case be reported when no representable value fits.
 
+### P2.2 notes (2026-12-10)
+- `services/rules/diff.py`, and `LocalRuleService.diff` / `.backtest` in `service.py` (diff takes a `registry`, checks that
+  the content matches the pinned hash; backtest delegates to a `Backtester`). No guarded file touched.
+- `changed_fields` compares the canonical form, so cosmetic edits, `version` and `status` show nothing. The summary
+  claims a direction (more or fewer rows, more or fewer alerts) only where the lint region logic or a simple
+  threshold comparison proves it; otherwise it says it cannot compare automatically.
+- Conflicts are POTENTIAL conflicts for a human reviewer, not proofs: DIFFERENT_THRESHOLD (same rows and aggregate,
+  different test), SEVERITY_MISMATCH (overlapping rules without aggregate, same queue, different severity),
+  SAME_OBLIGATION (another rule id for the same obligation with a different condition).
+- `existing` rules are passed to the service by the caller; the `Registry` protocol has no "list rules" method yet
+  (needed with P1.3 or P6).
+
 ### P2.3 to P2.5 notes (2026-12-10)
 - **Owner decision:** non-synthetic snapshots get label RESTRICTED (spec 5.1) and can only be raised, never lowered. The
   backtest report inherits it. If reports must be shown at a lower label, a declassification rule is needed.
@@ -382,6 +402,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-10 | P2.2 diff and conflicts | `test_diff.py` 14 passed; `make test-fast` 481 passed; ruff clean; fuzz seed 31: 0 disagreements; diff mutations 17/17 caught. Not pushed. |
 | 2026-12-10 | P2.1 linter | `test_lint.py` 45 passed; `make test-fast` 467 passed; ruff clean; fuzz seed 21: 0 disagreements; lint mutations 17/17 caught. Not pushed. |
 | 2026-12-10 | P1.2, P2.3 to P2.5 | `make test` 490 passed (DB on); schema mutations 39/39, backtest mutations 42/42; fuzz seed 11: 0 disagreements; ruff, schemas, compose lint ok. CI not run. Committed, not pushed. |
 | 2026-12-10 | P1.1 contracts | `make test-fast` 363 passed, ruff clean, schemas current (also under pydantic 2.13.5); mutation check 28/28 caught. Guardian reviews 1, 2 and 3 BLOCK (all findings fixed with tests); review 4 PASS, no must-fix, 6 smaller items recorded in Notes. |

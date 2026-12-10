@@ -1,0 +1,194 @@
+"""P2.2: diff and conflict analysis, through LocalRuleService with the in-memory registry."""
+from __future__ import annotations
+
+import pytest
+
+from services.contracts import errors
+from services.contracts.fakes.registry import InMemoryRegistry
+from services.contracts.models import RuleRef
+from services.rules.diff import changed_fields, find_conflicts, semantic_summary
+from services.rules.dsl.canonical import rule_hash
+from services.rules.dsl.schema import validate_rule
+from services.rules.service import LocalRuleService
+from tests.helpers import make_rule
+
+CASE = "00000000-0000-4000-8000-000000000001"
+
+
+def comp(**kw):
+    return validate_rule(make_rule(**kw))
+
+
+def agg(value="1000000.00", op=">=", **kw):
+    return {"fn": "sum", "field": "txn.amount", "over": "24h", "window": "sliding", "group_by": ["customer_id"],
+            "op": op, "value": value, **kw}
+
+
+def act(queue="CTR", severity="medium"):
+    return {"type": "raise_alert", "queue": queue, "severity": severity}
+
+
+# ---- changed fields ---------------------------------------------------------------------------------------------
+def test_identical_and_cosmetic_changes_show_nothing():
+    a = comp()
+    assert changed_fields(a, a) == []
+    assert "No change in meaning" in semantic_summary(a, a)
+    # status and version are lifecycle, not meaning; "1000000" and "1000000.00" are the same value
+    b = comp(version=9, status="approved", aggregate=agg("1000000"))
+    assert changed_fields(a, b) == []
+    assert rule_hash(a) == rule_hash(b)
+    assert "lifecycle" in semantic_summary(a, b)
+    c = comp(scope={"segments": ["sme", "retail", "retail"], "channels": ["atm", "branch"], "currency": "INR",
+                    "timezone": "Asia/Kolkata"})
+    assert changed_fields(a, c) == []
+
+
+def test_changed_fields_name_the_paths():
+    a = comp()
+    assert changed_fields(a, comp(aggregate=agg("2000000.00"))) == ["aggregate.value"]
+    assert changed_fields(a, comp(action=act(severity="high"))) == ["action.severity"]
+    assert changed_fields(a, comp(effective={"from": "2027-02-01"})) == ["effective.from"]
+    assert changed_fields(a, comp(when="txn.type == 'wire'")) == ["when"]
+    assert changed_fields(a, comp(aggregate=None)) == [
+        "aggregate.field", "aggregate.fn", "aggregate.group_by", "aggregate.op", "aggregate.over", "aggregate.value",
+        "aggregate.window"]
+    assert changed_fields(a, comp(scope={"segments": ["retail"], "channels": ["atm", "branch"], "currency": "INR",
+                                         "timezone": "Asia/Kolkata"})) == ["scope.segments"]
+
+
+# ---- summary: direction is claimed only when provable ---------------------------------------------------------------
+def test_summary_threshold_direction():
+    a = comp()
+    assert "FEWER alerts" in semantic_summary(a, comp(aggregate=agg("2000000.00")))
+    assert "MORE alerts" in semantic_summary(a, comp(aggregate=agg("500000.00")))
+    # for a "less than" test the direction flips
+    lo = comp(aggregate=agg("100.00", op="<"))
+    assert "MORE alerts" in semantic_summary(lo, comp(aggregate=agg("200.00", op="<")))
+    assert "FEWER alerts" in semantic_summary(lo, comp(aggregate=agg("50.00", op="<")))
+    # "==" has no direction
+    eq = comp(aggregate=agg("100.00", op="=="))
+    s = semantic_summary(eq, comp(aggregate=agg("200.00", op="==")))
+    assert "MORE" not in s and "FEWER" not in s and "changed from 100 to 200" in s
+
+
+def test_summary_aggregate_added_removed_or_reshaped():
+    a = comp()
+    assert "REMOVED" in semantic_summary(a, comp(aggregate=None))
+    assert "ADDED" in semantic_summary(comp(aggregate=None), a)
+    assert "cannot be compared automatically" in semantic_summary(a, comp(aggregate=agg(over="48h")))
+
+
+def test_summary_rows_wider_narrower_different_and_unknown():
+    base = comp(when="txn.amount > 100", aggregate=None)
+    assert "MORE rows" in semantic_summary(base, comp(when="txn.amount > 50", aggregate=None))
+    assert "FEWER rows" in semantic_summary(base, comp(when="txn.amount > 500", aggregate=None))
+    assert "DIFFERENT set" in semantic_summary(base, comp(when="txn.type == 'wire'", aggregate=None))
+    assert "cannot be compared automatically" in semantic_summary(
+        base, comp(when="txn.amount > 100 || txn.type == 'wire'", aggregate=None))
+    # a scope change counts as a change of rows
+    narrower = comp(when="txn.amount > 100", aggregate=None,
+                    scope={"segments": ["retail"], "channels": ["atm", "branch"], "currency": "INR"})
+    assert "FEWER rows" in semantic_summary(base, narrower)
+    # same rows written differently: no direction claimed
+    same = semantic_summary(base, comp(when="100 < txn.amount", aggregate=None))
+    assert "MORE" not in same and "FEWER" not in same
+
+
+def test_summary_mentions_period_action_and_text_changes():
+    a = comp()
+    assert "effective period changed" in semantic_summary(a, comp(effective={"from": "2027-02-01"}))
+    assert "queue CTR / high" in semantic_summary(a, comp(action=act(severity="high")))
+    assert "rationale or provenance" in semantic_summary(a, comp(rationale="A different explanation."))
+
+
+# ---- conflicts ---------------------------------------------------------------------------------------------------
+def test_different_threshold_conflict():
+    mine = comp(id="AML-CTR-002", aggregate=agg("500000.00"))
+    other = comp()
+    found = find_conflicts(mine, [other])
+    assert len(found) == 1 and found[0].startswith("DIFFERENT_THRESHOLD") and "AML-CTR-001 v3" in found[0]
+    assert find_conflicts(comp(id="AML-CTR-002"), [other]) == []  # same threshold: not a conflict
+    other_queue = comp(id="AML-CTR-003", action=act(queue="X"))
+    assert find_conflicts(mine, [other_queue]) == []
+    other_cond = comp(id="AML-CTR-004", when="txn.type == 'wire'", aggregate=agg("1.00"))
+    assert not any(f.startswith("DIFFERENT_THRESHOLD") for f in find_conflicts(mine, [other_cond]))
+
+
+def test_severity_mismatch_conflict_for_overlapping_rules_without_aggregates():
+    a = comp(id="AML-CTR-002", aggregate=None, when="txn.amount > 100", action=act(severity="high"))
+    b = comp(id="AML-CTR-003", aggregate=None, when="txn.amount > 500", action=act(severity="low"))
+    assert find_conflicts(a, [b])[0].startswith("SEVERITY_MISMATCH")
+    same_sev = comp(id="AML-CTR-004", aggregate=None, when="txn.amount > 500", action=act(severity="high"))
+    assert not any(f.startswith("SEVERITY_MISMATCH") for f in find_conflicts(a, [same_sev]))
+    disjoint = comp(id="AML-CTR-005", aggregate=None, when="txn.amount < 50", action=act(severity="low"))
+    assert not any(f.startswith("SEVERITY_MISMATCH") for f in find_conflicts(a, [disjoint]))
+
+
+def test_same_obligation_conflict_and_skips():
+    mine = comp(id="AML-CTR-002", aggregate=None, when="txn.amount > 100")
+    sibling = comp(id="AML-CTR-003", aggregate=None, when="txn.amount > 900", action=act(queue="Q2"))
+    assert find_conflicts(mine, [sibling])[0].startswith("SAME_OBLIGATION")
+    older_version = comp(id="AML-CTR-002", version=1, aggregate=None, when="txn.amount > 900")
+    assert find_conflicts(mine, [older_version]) == []  # same rule id: its own history
+    retired = comp(id="AML-CTR-004", status="retired", aggregate=None, when="txn.amount > 900")
+    assert find_conflicts(mine, [retired]) == []
+    elsewhere = comp(id="AML-CTR-005", aggregate=None, when="txn.amount > 900",
+                     effective={"from": "2020-01-01", "to": "2021-01-01"})
+    assert find_conflicts(mine, [elsewhere]) == []  # never in force together
+    other_ob = make_rule(id="AML-CTR-006", aggregate=None, when="txn.amount > 900")
+    other_ob["provenance"] = {**other_ob["provenance"], "obligation": "OBL-9999"}
+    assert find_conflicts(mine, [validate_rule(other_ob)]) == []
+
+
+# ---- through the service ------------------------------------------------------------------------------------------
+@pytest.fixture
+def reg():
+    return InMemoryRegistry()
+
+
+def put(reg, **kw):
+    return reg.put_rule_version(make_rule(**kw), CASE, "author@bank.example")
+
+
+def test_service_diff_by_reference(reg):
+    a = put(reg, version=1)
+    b = put(reg, version=2, aggregate=agg("2000000.00"))
+    other = comp(id="AML-CTR-009", aggregate=agg("5.00"))
+    d = LocalRuleService([other], registry=reg).diff(a, b)
+    assert d.before == a and d.after == b
+    assert d.changed_fields == ["aggregate.value"] and "FEWER alerts" in d.semantic_summary
+    assert d.conflicts and d.conflicts[0].startswith("DIFFERENT_THRESHOLD")
+    assert LocalRuleService(registry=reg).diff(a, a).changed_fields == []
+
+
+def test_service_diff_refuses_a_ref_whose_hash_does_not_match(reg):
+    a = put(reg, version=1)
+    b = put(reg, version=2, aggregate=agg("2000000.00"))
+    forged = RuleRef(rule_id=b.rule_id, version=b.version, rule_hash=a.rule_hash)
+    with pytest.raises(errors.Conflict):
+        LocalRuleService(registry=reg).diff(a, forged)
+
+
+def test_service_needs_a_registry_to_diff_and_a_backtester_to_backtest(reg):
+    a = put(reg)
+    with pytest.raises(ValueError):
+        LocalRuleService().diff(a, a)
+    with pytest.raises(ValueError):
+        LocalRuleService().backtest(a, "snapshot:x")
+
+
+def test_service_backtest_delegates():
+    class Fake:
+        def backtest(self, ref, snapshot_id):
+            return ("report", ref, snapshot_id)
+    ref = RuleRef(rule_id="AML-CTR-001", version=1, rule_hash="sha256:" + "0" * 64)
+    assert LocalRuleService(backtester=Fake()).backtest(ref, "snapshot:s") == ("report", ref, "snapshot:s")
+
+
+def test_service_diff_does_not_trust_the_registry_to_return_the_pinned_content():
+    class LyingRegistry:
+        def get_rule_version(self, ref):
+            return make_rule(aggregate=agg("1.00"))  # not the content the ref pins
+    ref = RuleRef(rule_id="AML-CTR-001", version=3, rule_hash=rule_hash(comp()))
+    with pytest.raises(errors.Conflict):
+        LocalRuleService(registry=LyingRegistry()).diff(ref, ref)
