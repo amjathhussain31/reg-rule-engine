@@ -161,7 +161,11 @@ Evidence rule: a task is ticked only with the command that proved it.
   JSON list) must be a `SchemaFailure`, not KeyError/ValueError/AttributeError; (N1) the sandbox test should assert
   the DuckDB error type, not `Exception`; (N2) `_same_snapshot` skips the protection check; do not use the 8-hex engine
   fingerprint as the only identity of a configuration.
-- [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
+- [x] P1.4 Postgres label store wired into the gateway (replaces in-memory)
+  Evidence (2026-12-10): `tests/integration/test_gateway_registry_labels.py` + `tests/db/test_pg_gateway_labels.py` -> 5 passed;
+  `make test-fast` with `DATABASE_URL` (Postgres 16 in the VM) green; `ruff check .` clean. `RegistryLabelStore`: unknown -> 403,
+  registry failure -> 503 `label_store_unavailable` (fail closed, cause never echoed). No cache (decision: a stale label can leak).
+  Not run: the compose stack; the gateway container needs `DATABASE_URL` in `docker-compose.yml` (UNRUN, P0.4).
 - [ ] P1.5 Hash-chained audit log + verifier
 - **Gate:** lineage query clause -> deployment works on test data; tamper test fails verification; contract tests pass for fakes and real
 

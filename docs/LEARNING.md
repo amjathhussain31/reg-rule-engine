@@ -66,3 +66,23 @@ password could be logged by the connection pool, a read could show a lower label
 2. Why does an obligation read show the label of its circular and not only its own? The obligation carries the
    circular's verbatim text; if the circular is RESTRICTED, the text is too. Anything that sends it to a model must see
    RESTRICTED (the rule "restricted data never reaches any model").
+
+## P1.4 Registry-backed label store for the gateway (2026-12-10)
+**What and why.** The model gateway decides which models may see a prompt from the classification labels of the
+artefacts the prompt is built from (rule: restricted data never reaches any model). Until now those labels lived in a
+dict seeded from an environment variable. The real labels live in the Registry and follow a derived-from graph
+(a clause is at least as secret as its circular), so the gateway now asks the Registry on every call.
+**Alternatives.** (a) Copy labels into the gateway and sync them: a stale copy could show a lower label after a raise,
+which leaks. (b) A cache with a TTL: same risk, so none for now. (c) Ask the Registry each time (chosen); a cache can
+come later only with invalidation on label raises.
+**Plan.** `services/gateway/label_store.py` (`RegistryLabelStore`): unknown artefact -> no label -> 403 (as before);
+any other failure (database down, timeout) -> `LabelStoreUnavailable` -> 503, never a default label and never the
+cause in the answer. `serve.py` uses it when `DATABASE_URL` is set. Tests: a stand-in registry (unit), real Postgres
+(label derived from the circular, a later raise takes effect on the next call, a closed pool fails closed).
+**What happened.** Built; the tests found that artefact ids carry a type prefix (`circular:<id>`), which my first
+test had missed. No guarded file changed (`policy.py`, `config.py`, `labels.py` untouched).
+**Teach-back.**
+1. Why 503 and not 403 when the database is down? 403 says "this artefact is unlabelled", a statement about the data;
+   503 says "I cannot tell", so callers retry instead of treating the artefact as broken. Both deny the call.
+2. Why no cache yet? A cached label could lag behind a raise, and a lower label than the truth is the one error that
+   leaks data.

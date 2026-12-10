@@ -25,6 +25,10 @@ from .config import GatewayConfig
 from .policy import Denied, eligible_models
 
 
+class LabelStoreUnavailable(Exception):
+    """The label store could not answer. The gateway must deny (fail closed), never guess a label."""
+
+
 class LabelStore(Protocol):
     def get(self, artifact_id: str) -> Label | None: ...
 
@@ -94,7 +98,11 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
         if not artifacts:
             return finish(_error(403, "unlabelled_input", "X-Input-Artifacts is required: every prompt must name "
                                  "its labelled inputs"), reason="no input artifacts")
-        looked_up = [labels.get(a) for a in artifacts]
+        try:
+            looked_up = [labels.get(a) for a in artifacts]
+        except LabelStoreUnavailable:
+            return finish(_error(503, "label_store_unavailable", "the label store cannot be reached; failing closed"),
+                          outcome="label_store_unavailable", reason="label store down")
         if any(lbl is None for lbl in looked_up):
             return finish(_error(403, "unlabelled_input", "an input artefact has no classification label"),
                           reason="unknown artifact")
