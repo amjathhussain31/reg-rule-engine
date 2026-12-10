@@ -22,6 +22,9 @@ must be re-checked when image tags are pinned.
 | httpx, uvicorn | BSD-3-Clause | permissive | pip metadata |
 | pyarrow | Apache-2.0 | permissive | pip metadata |
 | duckdb (Python package) | MIT | permissive | pip metadata |
+| Alembic, SQLAlchemy | MIT | permissive | Official project pages, 2026-12-10 (ADR 0003). SQLAlchemy is only Alembic's dependency. |
+| psycopg 3 | LGPL-3.0 | weak copyleft | Official project page, 2026-12-10 (ADR 0003). We import it unmodified. psycopg-pool and psycopg-binary: licence not yet verified. |
+| Mako, MarkupSafe, typing-extensions | not yet verified | | Transitive via Alembic. Package metadata showed no licence field; read the official pages before P1.2 is ticked. |
 
 **Not yet verified:** PostgreSQL server itself, vLLM, Ollama, every LLM model licence (chosen only after the
 parity harness exists), Redis/Valkey (not used), Docker base images.

@@ -1,6 +1,6 @@
 # ADR 0003: PostgreSQL driver and schema migrations
 
-- Status: Proposed (2026-12-10, waiting for the owner's "approved")
+- Status: Accepted (2026-12-10, owner approved option A)
 - Relates to: Master Context section 3 D6 (PostgreSQL + pgvector, approved), section 12 and section 19 (name Alembic,
   "forward-only", as planned but never approved as a dependency)
 
