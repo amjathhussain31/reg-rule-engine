@@ -166,7 +166,9 @@ Evidence rule: a task is ticked only with the command that proved it.
   `make test-fast` with `DATABASE_URL` (Postgres 16 in the VM) green; `ruff check .` clean. `RegistryLabelStore`: unknown -> 403,
   registry failure -> 503 `label_store_unavailable` (fail closed, cause never echoed). No cache (decision: a stale label can leak).
   Not run: the compose stack; the gateway container needs `DATABASE_URL` in `docker-compose.yml` (UNRUN, P0.4).
-- [ ] P1.5 Hash-chained audit log + verifier
+- [x] P1.5 Hash-chained audit log + verifier
+  Evidence (2026-12-10): `tests/unit/test_audit_chain.py`, `tests/db/test_pg_audit.py` pass; `python tools/mutation_check_audit.py`
+  -> 11/11 caught; migration 0005 (chain trigger). Open: store `head()` outside the DB (P7/P9); nothing yet calls the log from services.
 - **Gate:** lineage query clause -> deployment works on test data; tamper test fails verification; contract tests pass for fakes and real
 
 ### P2 DSL completion, backtest and impact (spec 6, 5.4)

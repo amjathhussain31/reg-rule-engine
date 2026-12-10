@@ -86,3 +86,25 @@ test had missed. No guarded file changed (`policy.py`, `config.py`, `labels.py` 
    503 says "I cannot tell", so callers retry instead of treating the artefact as broken. Both deny the call.
 2. Why no cache yet? A cached label could lag behind a raise, and a lower label than the truth is the one error that
    leaks data.
+
+## P1.5 Hash-chained audit log + verifier (2026-12-10)
+**What and why.** Lineage (invariant 3) is only worth something if the record of who did what cannot be changed
+quietly. Each audit event now stores the hash of the event before it, and its own hash covers that link plus all its
+fields. Change, remove, insert or reorder one event and every later hash stops matching; `verify` names the first
+bad event.
+**Alternatives.** (a) Rely on the append-only triggers only: the table owner can switch them off. (b) A signed log
+(HMAC/Ed25519): needs key management, so it waits for the P6.4 decision. (c) Chain (chosen) plus a database trigger
+that keeps the chain one line (no fork) plus an externally anchored head (later).
+**Plan.** `services/registry/audit_chain.py` (pure hash and verify), `audit_pg.py` (`PostgresAuditLog`, one writer at
+a time under an advisory lock), migration 0005 trigger, the in-memory fake chained with the same code. Tests: edit,
+delete, reorder, forged insert, relink-after-delete, concurrency, owner tampering with triggers off, and
+`tools/mutation_check_audit.py` (11/11 caught; the first run found that `prev` missing from the hash survived, which
+led to the relink test).
+**Honest limit.** Someone who can rewrite the whole table can recompute the whole chain, and dropping the newest
+events is invisible without a head hash stored elsewhere. `head()` and `verify(expected_head=...)` exist for that;
+storing the head outside the database is open (P7/P9).
+**Teach-back.**
+1. Why must `prev` be inside the hash and not only in a column? Otherwise deleting event 2 and pointing event 3 at
+   event 1 leaves every hash valid.
+2. Why does the chain not protect against a full rewrite? Hashes are public computations; only a copy of the newest
+   hash kept out of the writer's reach exposes a rewritten history.

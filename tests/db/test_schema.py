@@ -288,8 +288,8 @@ def test_rule_versions_are_immutable(db):
 def test_audit_events_are_append_only(db):
     import psycopg
 
-    db.execute("INSERT INTO audit_event (ts, actor, actor_role, action, object_ref) "
-               "VALUES (now(), 'a', 'r', 'case.received', 'circular:CIR-1')")
+    db.execute("INSERT INTO audit_event (ts, actor, actor_role, action, object_ref, event_hash) "
+               "VALUES (now(), 'a', 'r', 'case.received', 'circular:CIR-1', %s)", (H1,))  # chain needs a hash (0005)
     raises(db, "UPDATE audit_event SET actor = 'x'", kind=psycopg.errors.RaiseException)
     raises(db, "DELETE FROM audit_event", kind=psycopg.errors.RaiseException)
     raises(db, "TRUNCATE audit_event", kind=psycopg.errors.RaiseException)

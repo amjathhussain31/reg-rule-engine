@@ -1,20 +1,31 @@
-"""In-memory `AuditLog` (ICD-8). Stores events and returns a deterministic event hash. The hash chain and its
-verifier are P1.5."""
+"""In-memory `AuditLog` (ICD-8). Hash-chained exactly like the Postgres log (P1.5): same `chain_hash`, so the same
+events in the same order give the same hashes in both."""
 from __future__ import annotations
 
-from services.contracts import ids
 from services.contracts.models import AuditEvent
+from services.registry.audit_chain import ChainRow, VerifyReport, chain_hash, event_payload, verify_rows
 
 
 class InMemoryAuditLog:
     def __init__(self) -> None:
         self._events: list[AuditEvent] = []
+        self._rows: list[ChainRow] = []
 
     def append(self, event: AuditEvent) -> str:
         # Re-validate: the nested `detail` dict can be edited after construction, which would skip the guard.
         checked = AuditEvent.model_validate(event.model_dump())
+        payload = event_payload(checked)
+        prev = self._rows[-1].event_hash if self._rows else None
+        h = chain_hash(prev, payload)
         self._events.append(checked)
-        return ids.sha256_of(checked.model_dump_json())
+        self._rows.append(ChainRow(len(self._rows) + 1, payload, prev, h))
+        return h
+
+    def head(self) -> str | None:
+        return self._rows[-1].event_hash if self._rows else None
+
+    def verify(self, expected_head: str | None = None) -> VerifyReport:
+        return verify_rows(self._rows, expected_head)
 
     @property
     def events(self) -> list[AuditEvent]:
