@@ -7,6 +7,7 @@ re-exported here.
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -57,16 +58,29 @@ MappingId, ImpactId, PackId = _id_of("mapping"), _id_of("impact"), _id_of("pack"
 SnapshotId, RuleArtifactId = _id_of("snapshot"), _id_of("rule")
 
 
-def _no_float(v: Any) -> Any:
-    if isinstance(v, float):
-        raise ValueError("floats are not allowed here; pass a decimal string")
-    return v
+_DEC_RE = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+_UNIT_RE = re.compile(r"0(\.[0-9]+)?|1(\.0+)?")
+
+
+def _dec_in(v: Any) -> Any:
+    """Accept only a plain decimal string (the same pattern the JSON Schema advertises) or a finite Decimal."""
+    if isinstance(v, Decimal) and v.is_finite():
+        return v
+    if isinstance(v, str) and _DEC_RE.fullmatch(v):
+        return v
+    raise ValueError("expected a plain decimal string such as '0.025' (no floats, ints, exponents, NaN or spaces)")
+
+
+def _unit_in(v: Any) -> Any:
+    if isinstance(v, str) and not _UNIT_RE.fullmatch(v):
+        raise ValueError("expected a decimal string between 0 and 1")
+    return _dec_in(v)
 
 
 # Decimals travel as strings: the schema says so and a JSON number is rejected (never a float).
-Dec = Annotated[Decimal, BeforeValidator(_no_float),
+Dec = Annotated[Decimal, BeforeValidator(_dec_in),
                 WithJsonSchema({"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]+)?$"})]
-Unit = Annotated[Decimal, BeforeValidator(_no_float), Field(ge=0, le=1),  # confidence and score, 0..1
+Unit = Annotated[Decimal, BeforeValidator(_unit_in), Field(ge=0, le=1),  # confidence and score, 0..1
                  WithJsonSchema({"type": "string", "pattern": r"^(0(\.[0-9]+)?|1(\.0+)?)$"})]
 
 
@@ -367,18 +381,30 @@ AUDIT_ACTIONS = frozenset({
     "deploy.rolled_back", "pack.built", "gate.evaluated", "approval.decided", "token.issued", "auth.denied",
     "policy.denied", "model.call",
 })
-# Keys are normalised (lower-case, no "-", "_" or spaces) and rejected if they CONTAIN one of these, so apiKey,
-# api-key, access_token, span_text and Authorization_header are all caught. Keys that end in hash/id/count are
-# references, not content (content_hash, clause_id, item_count), and pass.
-_FORBIDDEN_DETAIL_PARTS = ("token", "secret", "password", "apikey", "privatekey", "authoriz", "bearer", "credential",
-                           "prompt", "text", "content", "document", "body", "message", "key")
-_ALLOWED_DETAIL_SUFFIXES = ("hash", "id", "count")
+# Audit `detail` carries references, never content or secrets (27.2). Keys are normalised (lower-case, no "-", "_" or
+# spaces). STRONG parts (secrets) always reject. CONTENT parts (document text and the like) reject too, except keys
+# that end in hash, id or count AND whose value really is a hash, a short identifier or an integer.
+_KEY_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_STRONG_PARTS = ("token", "secret", "password", "apikey", "privatekey", "authoriz", "bearer", "credential", "key")
+_CONTENT_PARTS = ("prompt", "text", "content", "document", "body", "message", "span", "excerpt", "quote")
 _MAX_DETAIL_STR = 512
+_MAX_DETAIL_BYTES = 4096
 
 
-def _detail_key_ok(key: Any) -> bool:
-    n = re.sub(r"[-_\s]", "", str(key).lower())
-    return n.endswith(_ALLOWED_DETAIL_SUFFIXES) or not any(part in n for part in _FORBIDDEN_DETAIL_PARTS)
+def _check_detail_key(key: Any, value: Any) -> None:
+    if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
+        raise ValueError(f"audit detail key {key!r:.40} must match [A-Za-z0-9_.-]{{1,64}}")
+    n = re.sub(r"[-_\s]", "", key.lower())
+    if any(part in n for part in _STRONG_PARTS):
+        raise ValueError(f"audit detail key {key!r} is not allowed (secrets)")
+    if any(part in n for part in _CONTENT_PARTS):
+        if n.endswith("hash") and isinstance(value, str) and ids.is_hash(value):
+            return
+        if n.endswith("id") and isinstance(value, str) and len(value) <= 128 and not any(c.isspace() for c in value):
+            return
+        if n.endswith("count") and isinstance(value, int) and not isinstance(value, bool):
+            return
+        raise ValueError(f"audit detail key {key!r} is not allowed (documents, prompts); references only")
 
 
 def _check_detail(detail: dict[str, Any]) -> dict[str, Any]:
@@ -391,14 +417,15 @@ def _check_detail(detail: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"audit detail {path}: string over {_MAX_DETAIL_STR} chars looks like document text")
         if isinstance(v, dict):
             for k, x in v.items():
-                if not _detail_key_ok(k):
-                    raise ValueError(f"audit detail key {k!r} is not allowed (documents, prompts, secrets)")
+                _check_detail_key(k, x)
                 walk(x, f"{path}.{k}")
         elif isinstance(v, (list, tuple)):
             for i, x in enumerate(v):
                 walk(x, f"{path}[{i}]")
 
     walk(detail, "detail")
+    if len(json.dumps(detail, default=str)) > _MAX_DETAIL_BYTES:
+        raise ValueError(f"audit detail is over {_MAX_DETAIL_BYTES} bytes in total")
     return detail
 
 

@@ -11,7 +11,6 @@ from pathlib import Path
 
 TARGET = Path("services/contracts/fakes/registry.py")
 AUTHOR_CHECK = '_identity(decision.approver) == _identity(entry["author"])'
-PACK_FLOOR = 'inputs = [pack.label, self._labels[f"rule:{pack.rule.rule_id}@{pack.rule.version}"]]'
 
 MUTATIONS = [
     ("grounding off", "check_grounding(ob, clause)", "pass"),
@@ -24,13 +23,21 @@ MUTATIONS = [
     ("decision hash unchecked", "decision.rule_hash != ref.rule_hash", "False"),
     ("impact pin off", "existing is not None and existing != report", "False"),
     ("pack replace allowed", "existing is not None and existing != pack", "False"),
-    ("pack label floor off", PACK_FLOOR, "inputs = [pack.label]"),
-    ("rule ignores obligation label", 'inputs.append(self.label_of(f"obligation:{okey}"))', "pass"),
-    ("mapping does not raise rule label", "self._raise_label(rule_artifact, self._labels[mapping.id])", "pass"),
     ("mapping policy floor off", "Label.INTERNAL if mapping.policy_clause_ids else Label.PUBLIC", "Label.PUBLIC"),
     ("approval case check off", 'approval["case_id"] != case_id', "False"),
     ("receipt status unchecked", 'receipt.status not in ("PUBLISHED", "ACTIVE")', "False"),
     ("later reject ignored", 'any(a["decision"].decision != "approve" for a in newer)', "False"),
+    ("labels do not inherit", "inherited = [self.label_of(p) for p in self._parents.get(artifact_id, ())"
+     " if p in self._own]", "inherited = []"),
+    ("mapping->rule edge dropped", "self._link(rule_artifact, mapping.id)", "pass"),
+    ("rule->obligation edge dropped", '[f"obligation:{okey}"])\n        return RuleRef(rule_id=key[0]',
+     '[])\n        return RuleRef(rule_id=key[0]'),
+    ("late impact->pack edge dropped", "self._link(pack_id, report.id)", "pass"),
+    ("pack may list unknown impacts", "if impact_id not in self._impacts:", "if False:"),
+    ("no re-validation", "return model.model_validate(obj.model_dump(warnings=False))", "return obj"),
+    ("approval ignores the rule's case", 'entry["case_id"] != case_id', "False"),
+    ("identity not normalised", 'unicodedata.normalize("NFKC", name)', "name"),
+    ("blank author allowed", "if not _identity(author):", "if False:"),
 ]
 
 

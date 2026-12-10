@@ -2,16 +2,22 @@
 
 - obligations must be grounded in a verbatim clause span, all-or-nothing per batch (invariant 2);
 - rule versions are immutable: same id+version+hash is idempotent, a different hash is a Conflict (invariant 6);
-- results are pinned: an impact report id can never be re-used for a different result (invariant 5);
-- an approval is bound to the exact rule hash and the author cannot approve their own rule (invariant 4);
-- a deployment needs an approval for the same hash; the lineage query walks clause -> deployment (invariant 3);
-- labels only go up, and derived artefacts inherit the maximum of their inputs.
+- results are pinned: an impact report id, and an approval pack id, can never be re-used for different content (5);
+- an approval is bound to the exact rule hash and the rule's own case, and the author cannot approve their own rule;
+  a deployment needs a live approval for the same hash and case (invariant 4); the lineage query walks clause ->
+  deployment (invariant 3);
+- labels follow a derived-from graph, so they are correct in ANY insertion order: the label of an artefact is the
+  maximum of its own label and the labels of everything it derives from. Labels only go up (5.1);
+- every object is re-validated on the way in: models are frozen but their nested dicts are not.
 """
 from __future__ import annotations
 
 import copy
+import unicodedata
 import uuid
 from collections.abc import Sequence
+
+from pydantic import BaseModel
 
 from services.contracts import errors
 from services.contracts.models import (
@@ -36,12 +42,21 @@ def _key(kind: str, value: str) -> str:
 
 
 def _identity(name: str) -> str:
-    """Identities compare case-insensitively and ignore surrounding whitespace."""
-    return name.strip().casefold()
+    """Compare identities robustly: NFKC (full-width forms), no whitespace or invisible format characters, casefold."""
+    folded = unicodedata.normalize("NFKC", name)
+    return "".join(c for c in folded if not c.isspace() and unicodedata.category(c) not in ("Cf", "Cc")).casefold()
 
 
 def _uuid5(*parts: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "|".join(parts)))
+
+
+def _checked[M: BaseModel](model: type[M], obj: M) -> M:
+    """Re-validate an incoming object (nested dicts can be edited after validation; model_copy skips validation)."""
+    try:
+        return model.model_validate(obj.model_dump(warnings=False))
+    except (ValueError, TypeError, AttributeError) as e:
+        raise errors.SchemaFailure(f"{model.__name__} failed re-validation on the way in") from e
 
 
 class InMemoryRegistry:
@@ -55,37 +70,44 @@ class InMemoryRegistry:
         self._packs: dict[str, ApprovalPack] = {}
         self._approvals: dict[str, dict] = {}
         self._deployments: dict[str, dict] = {}
-        self._labels: dict[str, Label] = {}
+        self._own: dict[str, Label] = {}  # artefact id -> its own label (what was stored or set)
+        self._parents: dict[str, set[str]] = {}  # artefact id -> ids it derives from (may not exist yet)
         self._seq = 0
 
-    # ---- labels ----
-    def _raise_label(self, artifact_id: str, label: Label) -> None:
-        self._labels[artifact_id] = max(label, self._labels.get(artifact_id, Label.PUBLIC))
+    # ---- labels: own label plus the derived-from graph ----
+    def _register(self, artifact_id: str, own: Label, parents: Sequence[str] = ()) -> None:
+        self._own[artifact_id] = max(own, self._own.get(artifact_id, Label.PUBLIC))
+        self._parents.setdefault(artifact_id, set()).update(parents)
+
+    def _link(self, child: str, parent: str) -> None:
+        """Record that `child` derives from `parent`. Either side may be stored later; the edge waits for it."""
+        self._parents.setdefault(child, set()).add(parent)
 
     def label_of(self, artifact_id: str) -> Label:
-        try:
-            return self._labels[artifact_id]
-        except KeyError:
-            raise errors.NotFound(f"no label for {artifact_id}") from None
+        if artifact_id not in self._own:
+            raise errors.NotFound(f"no label for {artifact_id}")
+        inherited = [self.label_of(p) for p in self._parents.get(artifact_id, ()) if p in self._own]
+        return max([self._own[artifact_id], *inherited])
 
     def set_label(self, artifact_id: str, label: Label) -> None:
         current = self.label_of(artifact_id)
         if label < current:
             raise errors.PolicyViolation(f"labels never go down: {artifact_id} is {current.name}")
-        self._labels[artifact_id] = label
+        self._own[artifact_id] = max(self._own[artifact_id], label)
 
     # ---- circulars and clauses ----
     def put_circular(self, circular: Circular) -> None:
+        circular = _checked(Circular, circular)
         existing = self._circulars.get(circular.id)
         if existing is not None:
             if existing != circular:
                 raise errors.Conflict(f"circular {circular.id} already stored with different content")
             return
         self._circulars[circular.id] = circular.model_copy(deep=True)
-        self._raise_label(f"circular:{circular.id}", circular.label)
+        self._register(f"circular:{circular.id}", circular.label)
         for c in circular.clauses:
             self._clauses[c.id] = c.model_copy(deep=True)
-            self._raise_label(f"clause:{c.id}", circular.label)
+            self._register(f"clause:{c.id}", Label.PUBLIC, [f"circular:{circular.id}"])
 
     def get_circular(self, circular_id: str) -> Circular:
         try:
@@ -102,7 +124,8 @@ class InMemoryRegistry:
     # ---- obligations ----
     def put_obligations(self, case_id: str, items: Sequence[Obligation]) -> list[str]:
         staged: dict[str, Obligation] = {}
-        for ob in items:  # validate everything first: all-or-nothing
+        for raw in items:  # validate everything first: all-or-nothing
+            ob = _checked(Obligation, raw)
             clause = self.get_clause(ob.clause_id)
             try:
                 check_grounding(ob, clause)
@@ -115,7 +138,7 @@ class InMemoryRegistry:
         out = []
         for key, ob in staged.items():
             self._obligations[key] = ob.model_copy(deep=True)
-            self._raise_label(f"obligation:{key}", max(ob.label, self.label_of(f"clause:{ob.clause_id}")))
+            self._register(f"obligation:{key}", ob.label, [f"clause:{ob.clause_id}"])
             out.append(f"obligation:{key}")
         return out
 
@@ -130,6 +153,7 @@ class InMemoryRegistry:
 
     # ---- mappings ----
     def put_mapping(self, case_id: str, mapping: Mapping, label: Label = Label.INTERNAL) -> str:
+        mapping = _checked(Mapping, mapping)
         okey = _key("obligation", mapping.obligation_id)
         if okey not in self._obligations:
             raise errors.NotFound(f"obligation {mapping.obligation_id}")
@@ -138,10 +162,9 @@ class InMemoryRegistry:
             raise errors.Conflict(f"mapping {mapping.id} already stored with different content")
         self._mappings[mapping.id] = mapping.model_copy(deep=True)
         floor = Label.INTERNAL if mapping.policy_clause_ids else Label.PUBLIC  # policies are internal documents
-        self._raise_label(mapping.id, max(label, floor, self.label_of(f"obligation:{okey}")))
-        for rule_artifact in mapping.rule_ids:  # a rule derived from this mapping can never be below it
-            if rule_artifact in self._labels:
-                self._raise_label(rule_artifact, self._labels[mapping.id])
+        self._register(mapping.id, max(label, floor), [f"obligation:{okey}"])
+        for rule_artifact in mapping.rule_ids:  # a rule derived from this mapping inherits its label, in any order
+            self._link(rule_artifact, mapping.id)
         return mapping.id
 
     def get_mappings(self, ids_: Sequence[str]) -> list[Mapping]:
@@ -163,6 +186,8 @@ class InMemoryRegistry:
         return entry
 
     def put_rule_version(self, rule: dict, case_id: str, author: str) -> RuleRef:
+        if not _identity(author):
+            raise errors.SchemaFailure("a rule version needs a non-blank author")
         try:
             compiled = validate_rule(rule)
         except (ValueError, TypeError) as e:
@@ -175,20 +200,17 @@ class InMemoryRegistry:
                 raise errors.Conflict(f"rule {key[0]}@{key[1]} is immutable; content differs")
             return RuleRef(rule_id=key[0], version=key[1], rule_hash=h)  # idempotent; stored row is untouched
         self._rules[key] = {"rule": copy.deepcopy(rule), "hash": h, "author": author, "case_id": case_id}
-        rule_artifact = f"rule:{key[0]}@{key[1]}"
-        inputs = [Label.INTERNAL]  # a rule is at least INTERNAL, and inherits from its inputs (5.1)
         okey = _key("obligation", compiled.rule.provenance.obligation)
-        if okey in self._obligations:
-            inputs.append(self.label_of(f"obligation:{okey}"))
-        inputs += [self._labels[m.id] for m in self._mappings.values() if rule_artifact in m.rule_ids]
-        self._raise_label(rule_artifact, max(inputs))
+        # At least INTERNAL; derives from its source obligation even if that is stored later.
+        self._register(f"rule:{key[0]}@{key[1]}", Label.INTERNAL, [f"obligation:{okey}"])
         return RuleRef(rule_id=key[0], version=key[1], rule_hash=h)
 
     def get_rule_version(self, ref: RuleRef) -> dict:
-        return copy.deepcopy(self._rule_entry(ref)["rule"])
+        return copy.deepcopy(self._rule_entry(_checked(RuleRef, ref))["rule"])
 
     # ---- impact reports ----
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str:
+        report = _checked(ImpactReport, report)
         matches = [k for k, e in self._rules.items() if e["hash"] == report.rule_hash]
         if not matches:
             raise errors.NotFound("no stored rule has the report's rule_hash")
@@ -196,8 +218,10 @@ class InMemoryRegistry:
         if existing is not None and existing != report:
             raise errors.Conflict(f"impact {report.id} is pinned to a different result")
         self._impacts[report.id] = report.model_copy(deep=True)
-        floor = max(self._labels[f"rule:{k[0]}@{k[1]}"] for k in matches)
-        self._raise_label(report.id, max(report.label, floor))
+        self._register(report.id, report.label, [f"rule:{k[0]}@{k[1]}" for k in matches])
+        for pack_id, pack in self._packs.items():  # a pack for this rule also derives from its later impacts
+            if pack.rule.rule_hash == report.rule_hash:
+                self._link(pack_id, report.id)
         return report.id
 
     def get_impact_report(self, impact_id: str) -> ImpactReport:
@@ -208,14 +232,18 @@ class InMemoryRegistry:
 
     # ---- approval packs ----
     def put_approval_pack(self, pack: ApprovalPack) -> str:
+        pack = _checked(ApprovalPack, pack)
         self._rule_entry(pack.rule)
+        for impact_id in pack.lineage.impacts:
+            if impact_id not in self._impacts:
+                raise errors.NotFound(f"the pack lists {impact_id}, which is not stored")
         existing = self._packs.get(pack.id)
         if existing is not None and existing != pack:
             raise errors.Conflict(f"pack {pack.id} is what the approver reviews; it cannot be replaced")
         self._packs[pack.id] = pack.model_copy(deep=True)
-        inputs = [pack.label, self._labels[f"rule:{pack.rule.rule_id}@{pack.rule.version}"]]
-        inputs += [self._labels[i] for i in pack.lineage.impacts if i in self._labels]
-        self._raise_label(pack.id, max(inputs))
+        parents = [f"rule:{pack.rule.rule_id}@{pack.rule.version}", *pack.lineage.impacts]
+        parents += [i for i, r in self._impacts.items() if r.rule_hash == pack.rule.rule_hash]
+        self._register(pack.id, pack.label, parents)
         return pack.id
 
     def get_approval_pack(self, pack_id: str) -> ApprovalPack:
@@ -226,21 +254,26 @@ class InMemoryRegistry:
 
     # ---- approvals and deployments ----
     def record_approval(self, case_id: str, ref: RuleRef, decision: Decision) -> str:
+        ref, decision = _checked(RuleRef, ref), _checked(Decision, decision)
         entry = self._rule_entry(ref)
+        if entry["case_id"] != case_id:
+            raise errors.Conflict("the rule belongs to a different case")
         if decision.rule_hash != ref.rule_hash:
             raise errors.Conflict("the decision was made on a different rule hash")
         if decision.decision == "approve" and _identity(decision.approver) == _identity(entry["author"]):
-            # Author only: the requester is unknown here. The requester check lives in the workflow and OPA (P7.1).
+            # Author only: the requester is unknown here. The requester check lives in the workflow and OPA (P7.1),
+            # which should compare stable subject ids, not display names.
             raise errors.PolicyViolation("the author of a rule cannot approve it")
         aid = "approval:" + _uuid5(case_id, f"{ref.rule_id}@{ref.version}", ref.rule_hash, decision.approver,
                                    decision.decision)
         self._seq += 1  # re-recording moves a decision to the front, so it counts as the latest
         self._approvals[aid] = {"case_id": case_id, "ref": ref, "decision": decision.model_copy(deep=True),
                                 "seq": self._seq}
-        self._raise_label(aid, Label.INTERNAL)
+        self._register(aid, Label.INTERNAL, [f"rule:{ref.rule_id}@{ref.version}"])
         return aid
 
     def record_deployment(self, case_id: str, receipt: Receipt, approval_id: str) -> str:
+        receipt = _checked(Receipt, receipt)
         approval = self._approvals.get(approval_id)
         if approval is None:
             raise errors.NotFound(f"approval {approval_id}")
@@ -258,11 +291,12 @@ class InMemoryRegistry:
             raise errors.ApprovalInvalid("a later decision on this rule overrides the approval")
         did = "deployment:" + _uuid5(case_id, approval_id, receipt.engine, receipt.artifact_id)
         self._deployments[did] = {"case_id": case_id, "approval_id": approval_id, "receipt": receipt}
-        self._raise_label(did, Label.INTERNAL)
+        self._register(did, Label.INTERNAL, [approval_id])
         return did
 
     # ---- lineage ----
     def lineage(self, ref: RuleRef) -> Lineage:
+        ref = _checked(RuleRef, ref)
         entry = self._rule_entry(ref)
         rule_artifact = f"rule:{ref.rule_id}@{ref.version}"
         prov = entry["rule"].get("provenance", {})
@@ -277,4 +311,3 @@ class InMemoryRegistry:
         return Lineage(rule=ref, clauses=clauses, obligations=obligations, policy_clause_ids=policy_ids,
                        mappings=[m.id for m in mappings], impacts=impacts, approvals=approvals,
                        deployments=deployments)
-

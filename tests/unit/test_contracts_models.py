@@ -212,7 +212,8 @@ def test_audit_detail_rejects_sensitive_key_variants(key):
 
 @pytest.mark.parametrize("key", ["decision", "rule_id", "item_count", "content_hash", "span_hash", "clause_id"])
 def test_audit_detail_allows_ordinary_keys(key):
-    m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": {key: "ok"}})
+    value = H if key.endswith("hash") else "ok"
+    m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": {key: value}})
 
 
 @pytest.mark.parametrize("detail", [
@@ -266,3 +267,46 @@ def test_json_schemas_describe_what_the_models_accept():
     assert schema["properties"]["result_hash"]["pattern"] == "^sha256:[0-9a-f]{64}$"
     assert schema["properties"]["id"]["pattern"].startswith("^impact:")
     assert m.PolicyHit.model_json_schema()["properties"]["score"]["type"] == "string"
+
+
+# ---- review 2: audit keys and sizes, decimal strings agree with the schema ----
+
+def test_audit_detail_rejects_long_or_odd_keys_and_oversized_details():
+    for detail in ({"x" * 100: 1}, {"has space": 1}, {"a/b": 1}, {"é": 1}):
+        with pytest.raises(ValidationError):
+            m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": detail})
+    chunks = {f"k{i}": "y" * 400 for i in range(20)}  # each value is under 512 chars, the total is not
+    with pytest.raises(ValidationError):
+        m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": chunks})
+
+
+@pytest.mark.parametrize("key", ["span", "excerpt", "quote", "secret_id", "api_key_id", "token_hash"])
+def test_audit_detail_rejects_more_content_and_secret_keys_with_unchecked_values(key):
+    with pytest.raises(ValidationError):
+        m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": {key: "hunter2"}})
+
+
+def test_audit_detail_reference_keys_must_hold_references():
+    ok = {"content_hash": H, "clause_id": "CIR-1/4.2", "item_count": 3, "text_id": "T-1", "content_count": 3}
+    m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": ok})
+    for bad in ({"content_hash": "not a hash"}, {"text_id": "this is a long sentence of document text"},
+                {"content_count": "three"}):
+        with pytest.raises(ValidationError):
+            m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": bad})
+
+
+@pytest.mark.parametrize("value", ["1e3", "1E+3", "NaN", "Infinity", " 1", "0x10", "", 1, True])
+def test_decimal_fields_accept_only_what_the_schema_pattern_allows(value):
+    with pytest.raises(ValidationError):
+        m.ImpactReport.model_validate({**SAMPLES["ImpactReport"], "fire_rate": value})
+
+
+@pytest.mark.parametrize("value", ["-0", "0", "12.50", "-3.25"])
+def test_decimal_fields_accept_plain_decimal_strings(value):
+    m.ImpactReport.model_validate({**SAMPLES["ImpactReport"], "fire_rate": value})
+
+
+def test_unit_fields_use_the_same_strictness():
+    for bad in ("1e-1", "NaN", "2", "-0.5", 0):
+        with pytest.raises(ValidationError):
+            m.PolicyHit.model_validate({**SAMPLES["PolicyHit"], "score": bad})

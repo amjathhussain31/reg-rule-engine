@@ -343,6 +343,87 @@ class Icd1Suite:
         assert registry.record_approval("case-1", ref, self.decision(ref, approver="checker")) == aid  # re-approve
         registry.record_deployment("case-1", self.receipt(ref), aid)
 
+    # -- review 2: labels follow the derived-from graph in ANY order (restricted data must never be under-labelled) --
+    def test_a_mapping_raised_later_cascades_to_impact_and_pack(self, registry):
+        ref = self.seed(registry)
+        rep = make_impact(ref.rule_hash)
+        registry.put_impact_report(rep, "case-1")
+        pid = registry.put_approval_pack(self.make_pack(ref, impacts=(rep.id,)))
+        registry.put_mapping("case-1", make_mapping(), label=Label.RESTRICTED)
+        assert registry.label_of("rule:AML-CTR-001@3") == Label.RESTRICTED
+        assert registry.label_of(rep.id) == Label.RESTRICTED
+        assert registry.label_of(pid) == Label.RESTRICTED
+
+    def test_raising_a_circular_cascades_to_clause_obligation_rule_and_beyond(self, registry):
+        ref = self.seed(registry)
+        aid = registry.record_approval("case-1", ref, self.decision(ref))
+        did = registry.record_deployment("case-1", self.receipt(ref), aid)
+        registry.set_label(f"circular:{CIRCULAR_ID}", Label.RESTRICTED)
+        for artifact in (f"clause:{CLAUSE_ID}", "obligation:OBL-0142", "rule:AML-CTR-001@3", aid, did):
+            assert registry.label_of(artifact) == Label.RESTRICTED, artifact
+
+    def test_a_rule_stored_before_its_restricted_obligation_still_inherits_it(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_rule_version(make_rule(), "case-1", "agent")  # the obligation does not exist yet
+        assert registry.label_of("rule:AML-CTR-001@3") == Label.INTERNAL
+        registry.put_obligations("case-1", [make_obligation(label=Label.RESTRICTED)])
+        assert registry.label_of("rule:AML-CTR-001@3") == Label.RESTRICTED
+
+    def test_raising_an_obligation_after_the_rule_exists_cascades(self, registry):
+        self.seed(registry)
+        registry.set_label("obligation:OBL-0142", Label.RESTRICTED)
+        assert registry.label_of("rule:AML-CTR-001@3") == Label.RESTRICTED
+
+    def test_a_pack_cannot_list_an_impact_that_does_not_exist(self, registry):
+        ref = self.seed(registry)
+        with pytest.raises(errors.NotFound):
+            registry.put_approval_pack(self.make_pack(ref, impacts=(f"impact:{U1}",)))
+
+    def test_an_impact_stored_after_the_pack_still_raises_the_pack(self, registry):
+        ref = self.seed(registry)
+        pid = registry.put_approval_pack(self.make_pack(ref))
+        registry.put_impact_report(make_impact(ref.rule_hash, label="RESTRICTED"), "case-1")
+        assert registry.label_of(pid) == Label.RESTRICTED
+
+    def test_set_label_cannot_lower_below_an_inherited_label(self, registry):
+        self.seed(registry)
+        registry.set_label(f"circular:{CIRCULAR_ID}", Label.RESTRICTED)
+        with pytest.raises(errors.PolicyViolation):
+            registry.set_label("rule:AML-CTR-001@3", Label.INTERNAL)
+
+    # -- review 2: stored objects are re-validated (frozen models still hold mutable nested dicts) --
+    def test_tampered_objects_are_refused_as_schema_failures(self, registry):
+        ref = self.seed(registry)
+        pack = self.make_pack(ref)
+        pack.impact_summary["amount"] = 1.5  # nested dict edited after validation
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_approval_pack(pack)
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_approval_pack(self.make_pack(ref).model_copy(update={"label": "garbage"}))
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_impact_report(make_impact(ref.rule_hash).model_copy(update={"fire_rate": 0.025}), "case-1")
+        aid = registry.record_approval("case-1", ref, self.decision(ref))
+        with pytest.raises(errors.SchemaFailure):
+            registry.record_deployment("case-1", self.receipt(ref).model_copy(update={"published_at": "x"}), aid)
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_mapping("case-1", make_mapping().model_copy(update={"verdict": "MAYBE"}))
+
+    def test_a_blank_author_is_refused(self, registry):
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_rule_version(make_rule(), "case-1", "  ")
+
+    # -- review 2: approvals belong to the rule's own case; identities are compared robustly --
+    def test_a_rule_cannot_be_approved_under_another_case(self, registry):
+        ref = self.seed(registry)  # authored in case-1
+        with pytest.raises(errors.Conflict):
+            registry.record_approval("case-X", ref, self.decision(ref))
+
+    @pytest.mark.parametrize("approver", ["ＡＧＥＮＴ", "agent​", "ag ent", "\tAgent\n"])
+    def test_self_approval_check_survives_unicode_and_hidden_characters(self, registry, approver):
+        ref = self.seed(registry, author="agent")
+        with pytest.raises(errors.PolicyViolation):
+            registry.record_approval("case-1", ref, self.decision(ref, approver=approver))
+
     # -- lineage: invariant 3 --
     def test_lineage_query_clause_to_deployment(self, registry):
         ref = self.seed(registry)
