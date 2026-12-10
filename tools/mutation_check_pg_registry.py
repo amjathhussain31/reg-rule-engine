@@ -19,12 +19,12 @@ PG = "services/registry/postgres.py"
 TESTS = ["tests/contracts", "tests/db/test_pg_registry.py"]
 
 # (old text, new text, what the weakening does)
+# Not listed on purpose: removing the `twin` check gives the same Conflict, because rule_version.rule_hash is UNIQUE.
 MUTATIONS = [
     ('set_json_loads(_loads, conn)', 'pass', "jsonb numbers come back as float"),
     ('if actual != stored_hash:', 'if False:', "a rule changed behind the registry's back is served"),
     ('if stored_hash != ref.rule_hash:', 'if False:', "a reference with the wrong hash is accepted"),
     ('if owner != case_id:', 'if False:', "a rule id can move to another case"),
-    ('if twin is not None:', 'if False:', "identical content is stored under a second version"),
     ('if existing[0] != h:', 'if False:', "a rule version can be redefined"),
     ('if label < current:', 'if False:', "labels can go down"),
     ('"JOIN anc ON p.child_id = anc.id) "', '"JOIN anc ON p.child_id = anc.id AND false) "', "labels ignore the derived-from graph"),
@@ -53,6 +53,19 @@ MUTATIONS = [
     ('self._link(cur, pack_id, report.id)', 'pass', "a pack does not inherit the label of a later impact"),
     ('if not versions:', 'if False:', "an impact report for an unknown rule is stored"),
     ('"ORDER BY mapping_id"', '"ORDER BY mapping_id DESC"', "lineage order is not stable"),
+    ('assert_result_hash(report)\n\n        def work(cur):', 'def work_unused(cur): pass\n\n        def work(cur):', "an impact report with a wrong result_hash is stored"),
+    ('if clash is not None:', 'if False:', "two different results are stored for one rule, snapshot and engine"),
+    ('if columns != tuple(row[1:]) or not verify_result_hash(report):', 'if False:', "a changed impact report is served"),
+    ('self._rule_row(cur, RuleRef(rule_id=rule_id, version=version, rule_hash=a_hash))  # re-hash: S1', 'pass', "a tampered rule can be recorded as deployed"),
+    ('self._rule_row(cur, RuleRef(rule_id=rid, version=ver, rule_hash=report.rule_hash))', 'pass', "a result is stored for tampered rule content"),
+    ('if stored.model_copy(update={"label": ob.label}) != ob:\n                        raise', 'if False:\n                        raise', "a concurrent obligation with other content passes"),
+    ('if stored != decision.comment:', 'if False:', "a decision is silently re-recorded with another comment"),
+    ('if same is None:', 'if False:', "a deployment is silently re-recorded with another status"),
+    ('!= case_id:\n                raise errors.Conflict(f"mapping {mapping.id} belongs to another case")', '!= case_id and False:\n                raise errors.Conflict(f"mapping {mapping.id} belongs to another case")', "a mapping can move to another case"),
+    ('except pgerr.DataError:', 'except ZeroDivisionError:', "a database data error escapes the error taxonomy"),
+    ('label=self._label_of(cur, f"obligation:{key}"))', 'label=self._own_label(cur, f"obligation:{key}"))', "an obligation shows only its own label"),
+    ('check_grounding(found, self._read_clause(cur, found.clause_id))', 'pass', "an edited obligation span is served as grounded"),
+    ('if len(ids_) > _MAX_IDS:', 'if False:', "an unbounded id list is accepted"),
     ('if not _SCHEMA_NAME.match(schema):', 'if False:', "a schema name is not validated"),
 ]
 

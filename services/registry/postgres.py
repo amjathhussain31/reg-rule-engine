@@ -22,6 +22,7 @@ from decimal import Decimal
 
 import psycopg
 from psycopg import errors as pgerr
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.types.json import Jsonb, set_json_loads
 from psycopg_pool import ConnectionPool
 
@@ -36,14 +37,25 @@ from services.contracts.models import (
     Receipt,
     RuleRef,
 )
-from services.contracts.registry_support import assert_plain_json, checked, identity, key_of, uuid5
+from services.contracts.registry_support import (
+    assert_int32,
+    assert_plain_json,
+    assert_result_hash,
+    assert_storable,
+    checked,
+    identity,
+    key_of,
+    uuid5,
+)
 from services.registry.labels import Label
 from services.registry.models import Circular, Clause, GroundingError, Obligation, check_grounding
+from services.rules.backtest import verify_result_hash
 from services.rules.dsl.canonical import rule_hash
 from services.rules.dsl.schema import validate_rule
 
 _SCHEMA_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _RETRIES = 3
+_MAX_IDS = 500
 
 
 def _loads(text: str | bytes):
@@ -58,16 +70,34 @@ def _json(model) -> Jsonb:
     return Jsonb(model.model_dump(mode="json"))
 
 
+def _plain_conninfo(url: str) -> str:
+    """Accept the project's `postgresql+psycopg://` form. A bad URL is refused WITHOUT echoing it: it carries the
+    password, and the pool would otherwise log it on every retry."""
+    plain = re.sub(r"^postgresql\+psycopg(?=:)", "postgresql", url)
+    try:
+        conninfo_to_dict(plain)
+    except Exception:  # noqa: BLE001 - the driver's message quotes the URL
+        raise ValueError("the database URL is not valid (not shown: it may hold a password)") from None
+    return plain
+
+
 class PostgresRegistry:
-    def __init__(self, conninfo: str, *, schema: str | None = None, max_size: int = 4) -> None:
-        kwargs: dict = {}
+    def __init__(self, conninfo: str, *, schema: str | None = None, max_size: int = 4,
+                 statement_timeout_ms: int = 30_000, lock_timeout_ms: int = 10_000) -> None:
+        conninfo = _plain_conninfo(conninfo)
+        options = [f"-cstatement_timeout={int(statement_timeout_ms)}", f"-clock_timeout={int(lock_timeout_ms)}",
+                   "-cidle_in_transaction_session_timeout=60000"]
         if schema is not None:
             if not _SCHEMA_NAME.match(schema):
-                raise ValueError(f"invalid schema name {schema!r}")
-            kwargs["options"] = f"-csearch_path={schema},public"
-        self._pool = ConnectionPool(conninfo, min_size=1, max_size=max_size, kwargs=kwargs, configure=_configure,
-                                    open=True)
-        self._pool.wait(timeout=15)
+                raise ValueError("invalid schema name")
+            options.append(f"-csearch_path={schema},public")
+        self._pool = ConnectionPool(conninfo, min_size=1, max_size=max_size, configure=_configure, open=True,
+                                    kwargs={"options": " ".join(options), "connect_timeout": 10})
+        try:
+            self._pool.wait(timeout=15)
+        except Exception:  # noqa: BLE001 - never leave retrying workers behind, and never quote the cause
+            self._pool.close()
+            raise RuntimeError("could not connect to the registry database") from None
 
     def close(self) -> None:
         self._pool.close()
@@ -91,9 +121,23 @@ class PostgresRegistry:
                 raise errors.NotFound(f"a referenced row does not exist ({e.diag.constraint_name})") from e
             except pgerr.CheckViolation as e:
                 raise errors.SchemaFailure(f"a database check failed ({e.diag.constraint_name})") from e
-            except pgerr.RaiseException as e:  # raised by the immutability and deployment triggers
-                raise errors.ApprovalInvalid(str(e).splitlines()[0][:300]) from e
+            except pgerr.RaiseException as e:  # raised by the immutability, label and deployment triggers
+                message = str(e).splitlines()[0][:300]
+                if "deployment" in message or "approval" in message:
+                    raise errors.ApprovalInvalid(message) from e
+                raise errors.PolicyViolation(message) from e
+            except (pgerr.LockNotAvailable, pgerr.QueryCanceled):
+                raise errors.Conflict("the database was busy (lock or statement timeout); retry the call") from None
+            except pgerr.DataError:  # e.g. a NUL byte or a value too long: the message would echo the input
+                raise errors.SchemaFailure("a value was rejected by the database") from None
+            except psycopg.OperationalError:
+                raise RuntimeError("the registry database is unavailable") from None
         raise AssertionError("unreachable")  # pragma: no cover
+
+    @staticmethod
+    def _cap(ids_: Sequence[str]) -> None:
+        if len(ids_) > _MAX_IDS:
+            raise errors.SchemaFailure(f"at most {_MAX_IDS} ids per call")
 
     # ---- labels -------------------------------------------------------------------------------------------------
     @staticmethod
@@ -183,7 +227,7 @@ class PostgresRegistry:
                                         "WHERE circular_id = %s ORDER BY clause_id", (circular_id,)).fetchall()]
         return Circular(id=row[0], source_url=row[1], content_hash=row[2], title=row[3], issued=row[4],
                         effective_from=row[5], supersedes=row[6], clauses=clauses,
-                        label=self._own_label(cur, f"circular:{circular_id}"))
+                        label=self._label_of(cur, f"circular:{circular_id}"))
 
     def put_circular(self, circular: Circular) -> None:
         circular = checked(Circular, circular)
@@ -193,6 +237,7 @@ class PostgresRegistry:
             if c.id in seen or c.id.startswith("clause:"):
                 raise errors.SchemaFailure(f"clause id {c.id!r} is repeated or starts with 'clause:'")
             seen.add(c.id)
+            assert_int32(c.page, "clause page")
             if c.circular_id != circular.id:
                 raise errors.SchemaFailure(f"clause {c.id} says it belongs to {c.circular_id}, not {circular.id}")
 
@@ -250,13 +295,14 @@ class PostgresRegistry:
         return Obligation(id=row[0], clause_id=row[1], modality=row[2], actor=row[3], action=row[4], condition=row[5],
                           threshold=row[6], deadline_days=row[7], effective_from=row[8], span_text=row[9],
                           span_hash=row[10], automatable=row[11], extraction=row[12],
-                          label=self._own_label(cur, f"obligation:{key}"))
+                          label=self._label_of(cur, f"obligation:{key}"))
 
     def put_obligations(self, case_id: str, items: Sequence[Obligation]) -> list[str]:
         def work(cur):
             staged: dict[str, Obligation] = {}
             for raw in items:  # validate everything first: all-or-nothing
                 ob = checked(Obligation, raw)
+                assert_int32(ob.deadline_days, "obligation deadline_days")
                 assert_plain_json(ob.condition, "obligation condition")
                 assert_plain_json(ob.extraction, "obligation extraction")
                 clause = self._read_clause(cur, key_of("clause", ob.clause_id))
@@ -270,13 +316,18 @@ class PostgresRegistry:
                 staged[ob.id] = ob
             out = []
             for key, ob in staged.items():
-                cur.execute(
+                inserted = cur.execute(
                     "INSERT INTO obligation (obligation_id, clause_id, modality, actor, action, condition, threshold, "
                     "deadline_days, effective_from, span_text, span_hash, automatable, extraction) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING "
+                    "RETURNING obligation_id",
                     (key, ob.clause_id, ob.modality, ob.actor, ob.action, Jsonb(ob.condition),
                      _json(ob.threshold) if ob.threshold is not None else None, ob.deadline_days, ob.effective_from,
-                     ob.span_text, ob.span_hash, ob.automatable, Jsonb(ob.extraction)))
+                     ob.span_text, ob.span_hash, ob.automatable, Jsonb(ob.extraction))).fetchone()
+                if inserted is None:  # someone stored it since we looked: it must be the same content
+                    stored = self._read_obligation(cur, key)
+                    if stored.model_copy(update={"label": ob.label}) != ob:
+                        raise errors.Conflict(f"obligation {ob.id} already stored with different content")
                 self._register(cur, f"obligation:{key}", ob.label, [f"clause:{ob.clause_id}"])
                 out.append(f"obligation:{key}")
             return out
@@ -284,11 +335,16 @@ class PostgresRegistry:
 
     def get_obligations(self, ids_: Sequence[str]) -> list[Obligation]:
         def work(cur):
+            self._cap(ids_)
             out = []
             for i in ids_:
                 found = self._read_obligation(cur, key_of("obligation", i))
                 if found is None:
                     raise errors.NotFound(f"obligation {i}")
+                try:  # stored text is checked again: an edited span must not be served as grounded
+                    check_grounding(found, self._read_clause(cur, found.clause_id))
+                except GroundingError as e:
+                    raise errors.Conflict(f"stored obligation {found.id} is no longer grounded: it was changed") from e
                 out.append(found)
             return out
         return self._run(work)
@@ -314,6 +370,9 @@ class PostgresRegistry:
             if cur.execute("SELECT 1 FROM obligation WHERE obligation_id = %s", (okey,)).fetchone() is None:
                 raise errors.NotFound(f"obligation {mapping.obligation_id}")
             existing = self._read_mapping(cur, mapping.id)
+            if existing is not None and cur.execute("SELECT case_id FROM mapping WHERE mapping_id = %s",
+                                                    (mapping.id,)).fetchone()[0] != case_id:
+                raise errors.Conflict(f"mapping {mapping.id} belongs to another case")
             if existing is not None and existing != mapping:
                 raise errors.Conflict(f"mapping {mapping.id} already stored with different content")
             if existing is None:
@@ -332,6 +391,7 @@ class PostgresRegistry:
 
     def get_mappings(self, ids_: Sequence[str]) -> list[Mapping]:
         def work(cur):
+            self._cap(ids_)
             out = []
             for i in ids_:
                 found = self._read_mapping(cur, i)
@@ -361,6 +421,8 @@ class PostgresRegistry:
         return body, case_id, author, stored_hash
 
     def put_rule_version(self, rule: dict, case_id: str, author: str) -> RuleRef:
+        assert_storable(rule, "rule")
+        assert_storable(author, "author")
         if not identity(author):
             raise errors.SchemaFailure("a rule version needs a non-blank author")
         try:
@@ -413,6 +475,7 @@ class PostgresRegistry:
     # ---- impact reports -----------------------------------------------------------------------------------------
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str:
         report = checked(ImpactReport, report)
+        assert_result_hash(report)
 
         def work(cur):
             self._need_case(cur, case_id)
@@ -420,7 +483,17 @@ class PostgresRegistry:
                                    (report.rule_hash,)).fetchall()
             if not versions:
                 raise errors.NotFound("no stored rule has the report's rule_hash")
+            for rid, ver in versions:  # a result is never built on rule content that no longer matches its hash
+                self._rule_row(cur, RuleRef(rule_id=rid, version=ver, rule_hash=report.rule_hash))
             row = cur.execute("SELECT report FROM impact_report WHERE impact_id = %s", (report.id,)).fetchone()
+            if row is None:  # invariant 5: one result per (rule, snapshot, engine, label)
+                clash = cur.execute(
+                    "SELECT 1 FROM impact_report WHERE rule_hash = %s AND snapshot_id = %s AND snapshot_hash = %s "
+                    "AND engine_version = %s AND report->>'label' = %s LIMIT 1",
+                    (report.rule_hash, report.snapshot_id, report.snapshot_hash, report.engine_version,
+                     report.label.name)).fetchone()
+                if clash is not None:
+                    raise errors.Conflict("a different result is already stored for this rule, snapshot and engine")
             if row is not None:
                 if ImpactReport.model_validate(row[0]) != report:
                     raise errors.Conflict(f"impact {report.id} is pinned to a different result")
@@ -442,10 +515,15 @@ class PostgresRegistry:
 
     def get_impact_report(self, impact_id: str) -> ImpactReport:
         def work(cur):
-            row = cur.execute("SELECT report FROM impact_report WHERE impact_id = %s", (impact_id,)).fetchone()
+            row = cur.execute("SELECT report, rule_hash, snapshot_hash, records, fires, result_hash FROM impact_report "
+                              "WHERE impact_id = %s", (impact_id,)).fetchone()
             if row is None:
                 raise errors.NotFound(f"impact {impact_id}")
-            return ImpactReport.model_validate(row[0])
+            report = ImpactReport.model_validate(row[0])
+            columns = (report.rule_hash, report.snapshot_hash, report.records, report.fires, report.result_hash)
+            if columns != tuple(row[1:]) or not verify_result_hash(report):  # invariant 5: a changed result is refused
+                raise errors.Conflict(f"stored impact report {impact_id} does not match its hash: it was changed")
+            return report
         return self._run(work)
 
     # ---- approval packs ------------------------------------------------------------------------------------------
@@ -511,7 +589,10 @@ class PostgresRegistry:
                  decision.comment)).fetchone()
             if inserted is None:
                 # Re-recording moves the decision to the front: the first insert got its event from a trigger, a repeat
-                # needs one of its own. The id is content-addressed, so the stored row already says the same thing.
+                # needs one of its own. The id is content-addressed; only the comment is free, so it is checked.
+                stored = cur.execute("SELECT comment FROM approval WHERE approval_id = %s", (aid,)).fetchone()[0]
+                if stored != decision.comment:
+                    raise errors.Conflict("this decision was already recorded with a different comment")
                 cur.execute("INSERT INTO approval_event (approval_id) VALUES (%s)", (aid,))
             self._register(cur, aid, Label.INTERNAL, [f"rule:{ref.rule_id}@{ref.version}"])
             return aid
@@ -534,6 +615,7 @@ class PostgresRegistry:
                 raise errors.ApprovalInvalid("the receipt is for a different rule hash than the approval")
             if receipt.status not in ("PUBLISHED", "ACTIVE"):
                 raise errors.ApprovalInvalid(f"a {receipt.status} receipt is not a deployment")
+            self._rule_row(cur, RuleRef(rule_id=rule_id, version=version, rule_hash=a_hash))  # re-hash: S1
             overridden = cur.execute(
                 "SELECT 1 FROM approval a2 JOIN approval_event e2 ON e2.approval_id = a2.approval_id "
                 "WHERE a2.rule_hash = %s AND a2.case_id = %s AND a2.decision <> 'approve' "
@@ -542,11 +624,19 @@ class PostgresRegistry:
             if overridden is not None:  # the trigger checks this again under a lock: this gives the clear error first
                 raise errors.ApprovalInvalid("a later decision on this rule overrides the approval")
             did = "deployment:" + uuid5(case_id, approval_id, receipt.engine, receipt.artifact_id)
-            cur.execute(
+            inserted = cur.execute(
                 "INSERT INTO deployment (deployment_id, case_id, rule_id, version, rule_hash, approval_id, engine, "
-                "artifact_id, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                "artifact_id, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING "
+                "RETURNING deployment_id",
                 (did, case_id, rule_id, version, a_hash, approval_id, receipt.engine, receipt.artifact_id,
-                 receipt.status))
+                 receipt.status)).fetchone()
+            if inserted is None:  # already recorded: the same facts are idempotent, anything else is a conflict
+                same = cur.execute(
+                    "SELECT 1 FROM deployment WHERE deployment_id = %s AND approval_id = %s AND engine = %s "
+                    "AND artifact_id = %s AND status = %s", (did, approval_id, receipt.engine, receipt.artifact_id,
+                                                             receipt.status)).fetchone()
+                if same is None:
+                    raise errors.Conflict(f"{did} is already recorded with different facts (for example a status)")
             self._register(cur, did, Label.INTERNAL, [approval_id])
             return did
         return self._run(work)

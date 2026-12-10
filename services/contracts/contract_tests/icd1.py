@@ -79,6 +79,9 @@ def make_impact(rule_hash_value: str, impact_id: str = f"impact:{U2}", **kw) -> 
                 engine_version="ref-1.0", records=1000, fires=25, fire_rate="0.025", result_hash=H,
                 label="INTERNAL")
     base.update(kw)
+    if "result_hash" not in kw:  # a genuine report: its hash is the hash of its content (invariant 5)
+        from services.rules.backtest import result_hash_of
+        base["result_hash"] = result_hash_of(ImpactReport.model_validate(base))
     return ImpactReport.model_validate(base)
 
 
@@ -239,7 +242,8 @@ class Icd1Suite:
 
     # -- approvals and deployments: invariants 3 and 4 --
     def decision(self, ref: RuleRef, approver: str = "checker", decision: str = "approve", **kw) -> Decision:
-        return Decision(approver=approver, decision=decision, rule_hash=kw.get("rule_hash", ref.rule_hash))
+        return Decision(approver=approver, decision=decision, rule_hash=kw.get("rule_hash", ref.rule_hash),
+                        comment=kw.get("comment", ""))
 
     def test_approval_must_be_for_the_exact_rule_hash(self, registry):
         ref = self.seed(registry)
@@ -321,8 +325,9 @@ class Icd1Suite:
         with pytest.raises(errors.PolicyViolation):
             registry.record_approval("case-1", ref, self.decision(ref, approver="  Agent "))
 
-    def receipt(self, ref: RuleRef, status: str = "PUBLISHED") -> Receipt:
-        return Receipt(engine="sandbox", artifact_id="art-1", rule_hash=ref.rule_hash, published_at=NOW,
+    def receipt(self, ref: RuleRef, status: str = "PUBLISHED", engine: str = "sandbox",
+                artifact_id: str = "art-1") -> Receipt:
+        return Receipt(engine=engine, artifact_id=artifact_id, rule_hash=ref.rule_hash, published_at=NOW,
                        status=status)
 
     def test_deployment_needs_a_published_receipt(self, registry):
@@ -589,3 +594,70 @@ class Icd1Suite:
         registry.put_rule_version(make_rule(), "case-1", "agent")
         with pytest.raises(errors.Conflict):  # the hash ignores version and status, so this would be a second row
             registry.put_rule_version(make_rule(version=4), "case-1", "agent")  # for one hash
+
+    # -- P1.3 security review --
+    def test_an_obligation_read_shows_the_label_it_inherits(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        registry.set_label(f"circular:{CIRCULAR_ID}", Label.RESTRICTED)
+        assert registry.get_obligations(["OBL-0142"])[0].label == Label.RESTRICTED  # the text is restricted too
+
+    def test_a_deployment_cannot_be_recorded_again_with_other_facts(self, registry):
+        ref = self.seed(registry)
+        aid = registry.record_approval("case-1", ref, self.decision(ref))
+        did = registry.record_deployment("case-1", self.receipt(ref), aid)
+        assert registry.record_deployment("case-1", self.receipt(ref), aid) == did  # same facts: idempotent
+        with pytest.raises(errors.Conflict):
+            registry.record_deployment("case-1", self.receipt(ref, status="ACTIVE"), aid)
+
+    def test_a_decision_cannot_be_recorded_again_with_another_comment(self, registry):
+        ref = self.seed(registry)
+        first = registry.record_approval("case-1", ref, self.decision(ref, comment="looks right"))
+        assert registry.record_approval("case-1", ref, self.decision(ref, comment="looks right")) == first
+        with pytest.raises(errors.Conflict):
+            registry.record_approval("case-1", ref, self.decision(ref, comment="actually, rushed"))
+
+    def test_content_addressed_ids_do_not_collide_on_a_separator(self, registry):
+        ref = self.seed(registry)
+        aid = registry.record_approval("case-1", ref, self.decision(ref))
+        a = registry.record_deployment("case-1", self.receipt(ref, engine="e|x", artifact_id="y"), aid)
+        b = registry.record_deployment("case-1", self.receipt(ref, engine="e", artifact_id="x|y"), aid)
+        assert a != b
+
+    def test_an_impact_report_whose_hash_does_not_match_its_content_is_refused(self, registry):
+        ref = self.seed(registry)
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_impact_report(make_impact(ref.rule_hash, result_hash=H), "case-1")
+
+    # -- P1.3 review: what PostgreSQL cannot hold is refused everywhere --
+    def test_text_with_a_nul_character_is_a_schema_failure(self, registry):
+        c = make_circular()
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_circular(c.model_copy(update={"title": "a\x00b"}))
+
+    def test_integers_that_do_not_fit_the_database_are_schema_failures(self, registry):
+        c = make_circular()
+        far = Clause(id=f"{CIRCULAR_ID}/9", circular_id=CIRCULAR_ID, path=["9"], text="x", page=2**40)
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_circular(c.model_copy(update={"clauses": [*c.clauses, far]}))
+        registry.put_circular(c)
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_obligations("case-1", [make_obligation(deadline_days=2**40)])
+
+    def test_a_second_different_result_for_the_same_rule_snapshot_and_engine_is_refused(self, registry):
+        ref = self.seed(registry)
+        registry.put_impact_report(make_impact(ref.rule_hash), "case-1")
+        twin = make_impact(ref.rule_hash, impact_id=f"impact:{U3}", fires=26)  # same pin, other numbers
+        with pytest.raises(errors.Conflict):
+            registry.put_impact_report(twin, "case-1")
+        other_engine = make_impact(ref.rule_hash, impact_id=f"impact:{U3}", engine_version="ref-2.0")
+        registry.put_impact_report(other_engine, "case-1")  # a different engine version is a different pin
+
+    def test_a_mapping_cannot_move_to_another_case(self, registry):
+        registry.put_case(CaseInfo(id="case-2", requested_by="r", author="a"))
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        registry.put_mapping("case-1", make_mapping())
+        registry.put_mapping("case-1", make_mapping())  # same case: idempotent
+        with pytest.raises(errors.Conflict):
+            registry.put_mapping("case-2", make_mapping())

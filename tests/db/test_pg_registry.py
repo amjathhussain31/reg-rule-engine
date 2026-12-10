@@ -1,6 +1,7 @@
 """Behaviour that belongs to the PostgreSQL Registry itself (the shared ICD-1 suite runs in tests/contracts)."""
 from __future__ import annotations
 
+import logging
 import threading
 from decimal import Decimal
 
@@ -135,3 +136,108 @@ def test_a_label_cycle_does_not_loop_forever(reg, db):
 def test_an_unknown_schema_name_is_refused(pg_url):
     with pytest.raises(ValueError):
         PostgresRegistry(pg_url, schema='x"; DROP SCHEMA public; --')
+
+
+SECRET = "SUPERSECRETPW"
+
+
+def test_a_bad_database_url_is_refused_without_echoing_the_password(caplog):
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(ValueError) as e:
+        PostgresRegistry(f"password={SECRET} nonsense")
+    assert SECRET not in str(e.value) and e.value.__cause__ is None and e.value.__suppress_context__ is not False
+    assert SECRET not in caplog.text
+
+
+def test_an_unreachable_database_closes_the_pool_and_never_logs_the_password(caplog):
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(RuntimeError) as e:
+        PostgresRegistry(f"postgresql://regengine:{SECRET}@127.0.0.1:1/regengine", max_size=1)
+    assert SECRET not in str(e.value) and SECRET not in caplog.text
+
+
+def test_a_nul_byte_is_a_schema_failure_that_does_not_echo_the_input(reg):
+    from services.registry.models import Clause
+
+    c = make_circular()
+    bad = Clause(id=f"{CIRCULAR_ID}/9", circular_id=CIRCULAR_ID, path=["9"], text="secret\x00text")
+    with pytest.raises(errors.SchemaFailure) as e:
+        reg.put_circular(c.model_copy(update={"clauses": [*c.clauses, bad]}))
+    assert "secret" not in str(e.value)
+
+
+def test_a_statement_that_runs_too_long_is_a_busy_conflict(db, pg_url, schema):
+    r = PostgresRegistry(pg_url, schema=schema, statement_timeout_ms=200)
+    try:
+        with pytest.raises(errors.Conflict, match="busy"):
+            r._run(lambda cur: cur.execute("SELECT pg_sleep(5)"))
+    finally:
+        r.close()
+
+
+def test_an_impact_report_changed_behind_the_registrys_back_is_refused(reg, db):
+    from services.contracts.contract_tests.icd1 import make_impact
+
+    ref = seed(reg)
+    impact = make_impact(ref.rule_hash)
+    reg.put_impact_report(impact, "case-1")
+    assert reg.get_impact_report(impact.id) == impact
+    db.execute("ALTER TABLE impact_report DISABLE TRIGGER USER")
+    db.execute("UPDATE impact_report SET report = jsonb_set(report, '{fires}', '0')")
+    db.execute("ALTER TABLE impact_report ENABLE TRIGGER USER")
+    with pytest.raises(errors.Conflict, match="was changed"):
+        reg.get_impact_report(impact.id)
+
+
+def test_an_obligation_whose_span_was_changed_is_no_longer_served_as_grounded(reg, db):
+    seed(reg)
+    db.execute("ALTER TABLE obligation DISABLE TRIGGER USER")
+    db.execute("UPDATE obligation SET span_text = 'a different sentence entirely'")
+    db.execute("ALTER TABLE obligation ENABLE TRIGGER USER")
+    with pytest.raises(errors.Conflict, match="no longer grounded"):
+        reg.get_obligations(["OBL-0142"])
+
+
+def test_too_many_ids_in_one_call_are_refused(reg):
+    with pytest.raises(errors.SchemaFailure):
+        reg.get_obligations([f"OBL-{i}" for i in range(501)])
+
+
+def test_a_concurrent_obligation_with_other_content_is_a_conflict_not_a_silent_success(reg, monkeypatch):
+    seed(reg)  # OBL-0142 is stored with modality MUST
+    real = reg._read_obligation
+    calls = []
+
+    def stale_view(cur, key):  # the first look happens "before" the other transaction committed
+        calls.append(key)
+        return None if len(calls) == 1 else real(cur, key)
+
+    monkeypatch.setattr(reg, "_read_obligation", stale_view)
+    with pytest.raises(errors.Conflict):
+        reg.put_obligations("case-1", [make_obligation(modality="MAY")])
+
+
+def test_a_rule_changed_after_approval_cannot_be_recorded_as_deployed(reg, db):
+    from datetime import UTC, datetime
+
+    from services.contracts.models import Decision, Receipt
+
+    ref = seed(reg)
+    aid = reg.record_approval("case-1", ref, Decision(approver="checker", decision="approve", rule_hash=ref.rule_hash))
+    db.execute("ALTER TABLE rule_version DISABLE TRIGGER USER")
+    db.execute("UPDATE rule_version SET body = jsonb_set(body, '{aggregate,value}', '\"1.00\"')")
+    db.execute("ALTER TABLE rule_version ENABLE TRIGGER USER")
+    receipt = Receipt(engine="sandbox", artifact_id="a1", rule_hash=ref.rule_hash,
+                      published_at=datetime(2027, 3, 1, tzinfo=UTC), status="PUBLISHED")
+    with pytest.raises(errors.Conflict, match="was changed"):
+        reg.record_deployment("case-1", receipt, aid)
+
+
+@pytest.mark.parametrize("field,value", [("page", 2**40)])
+def test_numbers_the_database_cannot_hold_are_schema_failures(reg, field, value):
+    from services.registry.models import Clause
+
+    c = make_circular()
+    bad = Clause(id=f"{CIRCULAR_ID}/9", circular_id=CIRCULAR_ID, path=["9"], text="x", **{field: value})
+    with pytest.raises(errors.SchemaFailure):
+        reg.put_circular(c.model_copy(update={"clauses": [*c.clauses, bad]}))

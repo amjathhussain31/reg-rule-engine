@@ -26,7 +26,7 @@ from services.contracts.models import (
     Receipt,
     RuleRef,
 )
-from services.contracts.registry_support import assert_plain_json
+from services.contracts.registry_support import assert_int32, assert_plain_json, assert_result_hash, assert_storable
 from services.contracts.registry_support import checked as _checked
 from services.contracts.registry_support import identity as _identity
 from services.contracts.registry_support import key_of as _key
@@ -44,6 +44,7 @@ class InMemoryRegistry:
         self._clauses: dict[str, Clause] = {}
         self._obligations: dict[str, Obligation] = {}
         self._mappings: dict[str, Mapping] = {}
+        self._mapping_case: dict[str, str] = {}
         self._rules: dict[tuple[str, int], dict] = {}  # (id, version) -> {rule, hash, author, case_id}
         self._impacts: dict[str, ImpactReport] = {}
         self._packs: dict[str, ApprovalPack] = {}
@@ -117,6 +118,7 @@ class InMemoryRegistry:
             if c.id in seen or c.id.startswith("clause:"):
                 raise errors.SchemaFailure(f"clause id {c.id!r} is repeated or starts with 'clause:'")
             seen.add(c.id)
+            assert_int32(c.page, "clause page")
             if c.circular_id != circular.id:
                 raise errors.SchemaFailure(f"clause {c.id} says it belongs to {c.circular_id}, not {circular.id}")
             if c.id in self._clauses:  # a clause id is owned by the first circular that stored it
@@ -133,7 +135,7 @@ class InMemoryRegistry:
             stored = self._circulars[key]
         except KeyError:
             raise errors.NotFound(f"circular {circular_id}") from None
-        return stored.model_copy(deep=True, update={"label": self._own[f"circular:{key}"]})
+        return stored.model_copy(deep=True, update={"label": self.label_of(f"circular:{key}")})
 
     def get_clause(self, clause_id: str) -> Clause:
         try:
@@ -146,6 +148,7 @@ class InMemoryRegistry:
         staged: dict[str, Obligation] = {}
         for raw in items:  # validate everything first: all-or-nothing
             ob = _checked(Obligation, raw)
+            assert_int32(ob.deadline_days, "obligation deadline_days")
             assert_plain_json(ob.condition, "obligation condition")
             assert_plain_json(ob.extraction, "obligation extraction")
             clause = self.get_clause(ob.clause_id)
@@ -170,7 +173,8 @@ class InMemoryRegistry:
             key = _key("obligation", i)
             if key not in self._obligations:
                 raise errors.NotFound(f"obligation {i}")
-            out.append(self._obligations[key].model_copy(deep=True, update={"label": self._own[f"obligation:{key}"]}))
+            label = self.label_of(f"obligation:{key}")
+            out.append(self._obligations[key].model_copy(deep=True, update={"label": label}))
         return out
 
     # ---- mappings ----
@@ -181,9 +185,12 @@ class InMemoryRegistry:
         if okey not in self._obligations:
             raise errors.NotFound(f"obligation {mapping.obligation_id}")
         existing = self._mappings.get(mapping.id)
+        if existing is not None and self._mapping_case[mapping.id] != case_id:
+            raise errors.Conflict(f"mapping {mapping.id} belongs to another case")
         if existing is not None and existing != mapping:
             raise errors.Conflict(f"mapping {mapping.id} already stored with different content")
         self._mappings[mapping.id] = mapping.model_copy(deep=True)
+        self._mapping_case[mapping.id] = case_id
         floor = Label.INTERNAL if mapping.policy_clause_ids else Label.PUBLIC  # policies are internal documents
         self._register(mapping.id, max(label, floor), [f"obligation:{okey}"])
         for rule_artifact in mapping.rule_ids:  # a rule derived from this mapping inherits its label, in any order
@@ -209,6 +216,8 @@ class InMemoryRegistry:
         return entry
 
     def put_rule_version(self, rule: dict, case_id: str, author: str) -> RuleRef:
+        assert_storable(rule, "rule")
+        assert_storable(author, "author")
         if not _identity(author):
             raise errors.SchemaFailure("a rule version needs a non-blank author")
         self._need_case(case_id)
@@ -255,6 +264,7 @@ class InMemoryRegistry:
     # ---- impact reports ----
     def put_impact_report(self, report: ImpactReport, case_id: str) -> str:
         report = _checked(ImpactReport, report)
+        assert_result_hash(report)
         self._need_case(case_id)
         matches = [k for k, e in self._rules.items() if e["hash"] == report.rule_hash]
         if not matches:
@@ -262,6 +272,11 @@ class InMemoryRegistry:
         existing = self._impacts.get(report.id)
         if existing is not None and existing != report:
             raise errors.Conflict(f"impact {report.id} is pinned to a different result")
+        for other in self._impacts.values():  # invariant 5: one result per (rule, snapshot, engine, label)
+            if (other.id != report.id and (other.rule_hash, other.snapshot_id, other.snapshot_hash,
+                                           other.engine_version, other.label) == (
+                    report.rule_hash, report.snapshot_id, report.snapshot_hash, report.engine_version, report.label)):
+                raise errors.Conflict("a different result is already stored for this rule, snapshot and engine")
         self._impacts[report.id] = report.model_copy(deep=True)
         self._register(report.id, report.label, [f"rule:{k[0]}@{k[1]}" for k in matches])
         for pack_id, pack in self._packs.items():  # a pack for this rule also derives from its later impacts
@@ -317,6 +332,9 @@ class InMemoryRegistry:
             raise errors.PolicyViolation("the author of a rule cannot approve it")
         aid = "approval:" + _uuid5(case_id, f"{ref.rule_id}@{ref.version}", ref.rule_hash, decision.approver,
                                    decision.decision)
+        known = self._approvals.get(aid)
+        if known is not None and known["decision"].comment != decision.comment:
+            raise errors.Conflict("this decision was already recorded with a different comment")
         self._seq += 1  # re-recording moves a decision to the front, so it counts as the latest
         self._approvals[aid] = {"case_id": case_id, "ref": ref, "decision": decision.model_copy(deep=True),
                                 "seq": self._seq}
@@ -341,6 +359,11 @@ class InMemoryRegistry:
         if any(a["decision"].decision != "approve" for a in newer):
             raise errors.ApprovalInvalid("a later decision on this rule overrides the approval")
         did = "deployment:" + _uuid5(case_id, approval_id, receipt.engine, receipt.artifact_id)
+        known = self._deployments.get(did)
+        if known is not None:
+            if known["receipt"].status != receipt.status:
+                raise errors.Conflict(f"{did} is already recorded with different facts (for example a status)")
+            return did
         self._deployments[did] = {"case_id": case_id, "approval_id": approval_id, "receipt": receipt}
         self._register(did, Label.INTERNAL, [approval_id])
         return did
