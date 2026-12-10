@@ -86,8 +86,15 @@ class InMemoryRegistry:
     def label_of(self, artifact_id: str) -> Label:
         if artifact_id not in self._own:
             raise errors.NotFound(f"no label for {artifact_id}")
-        inherited = [self.label_of(p) for p in self._parents.get(artifact_id, ()) if p in self._own]
-        return max([self._own[artifact_id], *inherited])
+        seen, stack, label = {artifact_id}, [artifact_id], Label.PUBLIC
+        while stack:  # iterative with a visited set: a cycle cannot loop forever
+            node = stack.pop()
+            label = max(label, self._own[node])
+            for parent in self._parents.get(node, ()):
+                if parent in self._own and parent not in seen:
+                    seen.add(parent)
+                    stack.append(parent)
+        return label
 
     def set_label(self, artifact_id: str, label: Label) -> None:
         current = self.label_of(artifact_id)
@@ -103,6 +110,11 @@ class InMemoryRegistry:
             if existing != circular:
                 raise errors.Conflict(f"circular {circular.id} already stored with different content")
             return
+        for c in circular.clauses:  # check everything before storing anything
+            if c.circular_id != circular.id:
+                raise errors.SchemaFailure(f"clause {c.id} says it belongs to {c.circular_id}, not {circular.id}")
+            if c.id in self._clauses:  # a clause id is owned by the first circular that stored it
+                raise errors.Conflict(f"clause {c.id} is already stored; obligations may be grounded on it")
         self._circulars[circular.id] = circular.model_copy(deep=True)
         self._register(f"circular:{circular.id}", circular.label)
         for c in circular.clauses:
@@ -233,10 +245,16 @@ class InMemoryRegistry:
     # ---- approval packs ----
     def put_approval_pack(self, pack: ApprovalPack) -> str:
         pack = _checked(ApprovalPack, pack)
-        self._rule_entry(pack.rule)
+        entry = self._rule_entry(pack.rule)
+        if pack.lineage.rule != pack.rule:
+            raise errors.Conflict("the pack's lineage is for a different rule than the pack")
+        if pack.case_id != entry["case_id"]:
+            raise errors.Conflict("the pack's case is not the rule's case")
         for impact_id in pack.lineage.impacts:
             if impact_id not in self._impacts:
                 raise errors.NotFound(f"the pack lists {impact_id}, which is not stored")
+            if self._impacts[impact_id].rule_hash != pack.rule.rule_hash:
+                raise errors.Conflict(f"{impact_id} is an impact report for a different rule")
         existing = self._packs.get(pack.id)
         if existing is not None and existing != pack:
             raise errors.Conflict(f"pack {pack.id} is what the approver reviews; it cannot be replaced")

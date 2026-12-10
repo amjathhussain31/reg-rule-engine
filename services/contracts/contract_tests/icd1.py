@@ -424,6 +424,39 @@ class Icd1Suite:
         with pytest.raises(errors.PolicyViolation):
             registry.record_approval("case-1", ref, self.decision(ref, approver=approver))
 
+    # -- review 3: clause identity and what a pack may claim --
+    def test_a_second_circular_cannot_take_over_an_existing_clause_id(self, registry):
+        registry.put_circular(make_circular())
+        rival_clause = Clause(id=CLAUSE_ID, circular_id="CIR-OTHER", path=["x"], text="different text")
+        rival = Circular(id="CIR-OTHER", content_hash=H, title="Other", clauses=[rival_clause])
+        with pytest.raises(errors.Conflict):
+            registry.put_circular(rival)
+        assert registry.get_clause(CLAUSE_ID).text == CLAUSE_TEXT  # untouched
+        with pytest.raises(errors.NotFound):  # nothing from the refused circular was kept
+            registry.get_circular("CIR-OTHER")
+
+    def test_a_clause_must_belong_to_the_circular_that_contains_it(self, registry):
+        stray = Clause(id="CIR-A/1", circular_id="CIR-B", path=["1"], text="x")
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_circular(Circular(id="CIR-A", content_hash=H, title="A", clauses=[stray]))
+
+    def test_a_pack_may_only_list_impacts_of_its_own_rule(self, registry):
+        v3 = self.seed(registry)
+        v4 = registry.put_rule_version(make_rule(version=4, when="txn.type == 'cash_withdrawal'"), "case-1", "agent")
+        v3_impact = make_impact(v3.rule_hash)
+        registry.put_impact_report(v3_impact, "case-1")
+        with pytest.raises(errors.Conflict):
+            registry.put_approval_pack(self.make_pack(v4, impacts=(v3_impact.id,)))
+
+    def test_a_pack_must_be_consistent_with_its_rule_and_case(self, registry):
+        v3 = self.seed(registry)
+        v4 = registry.put_rule_version(make_rule(version=4, when="txn.type == 'cash_withdrawal'"), "case-1", "agent")
+        mismatched = self.make_pack(v3).model_copy(update={"lineage": Lineage(rule=v4)})
+        with pytest.raises(errors.Conflict):
+            registry.put_approval_pack(mismatched)
+        with pytest.raises(errors.Conflict):
+            registry.put_approval_pack(self.make_pack(v3, case_id="some-other-case"))
+
     # -- lineage: invariant 3 --
     def test_lineage_query_clause_to_deployment(self, registry):
         ref = self.seed(registry)

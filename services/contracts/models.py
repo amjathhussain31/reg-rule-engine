@@ -77,10 +77,20 @@ def _unit_in(v: Any) -> Any:
     return _dec_in(v)
 
 
+def _plain(v: Decimal) -> str:
+    """One canonical text per value (no exponent form), so serialised reports hash the same way every time.
+    Anything that is not a Decimal (a float slipped in by editing an object after validation) is an error, not
+    something to quietly format."""
+    if not isinstance(v, Decimal):
+        raise ValueError(f"expected a Decimal, got {type(v).__name__}")
+    return format(v, "f")
+
+
 # Decimals travel as strings: the schema says so and a JSON number is rejected (never a float).
-Dec = Annotated[Decimal, BeforeValidator(_dec_in),
+Dec = Annotated[Decimal, BeforeValidator(_dec_in), PlainSerializer(_plain, return_type=str),
                 WithJsonSchema({"type": "string", "pattern": r"^-?[0-9]+(\.[0-9]+)?$"})]
-Unit = Annotated[Decimal, BeforeValidator(_unit_in), Field(ge=0, le=1),  # confidence and score, 0..1
+Unit = Annotated[Decimal, BeforeValidator(_unit_in), Field(ge=0, le=1),
+                 PlainSerializer(_plain, return_type=str),  # confidence and score, 0..1
                  WithJsonSchema({"type": "string", "pattern": r"^(0(\.[0-9]+)?|1(\.0+)?)$"})]
 
 
@@ -385,24 +395,45 @@ AUDIT_ACTIONS = frozenset({
 # spaces). STRONG parts (secrets) always reject. CONTENT parts (document text and the like) reject too, except keys
 # that end in hash, id or count AND whose value really is a hash, a short identifier or an integer.
 _KEY_RE = re.compile(r"[A-Za-z0-9_.-]{1,64}")
-_STRONG_PARTS = ("token", "secret", "password", "apikey", "privatekey", "authoriz", "bearer", "credential", "key")
+# Always rejected (secrets), wherever they appear in the normalised key.
+_STRONG_PARTS = ("token", "secret", "password", "apikey", "privatekey", "signingkey", "accesskey", "authoriz",
+                 "bearer", "credential")
 _CONTENT_PARTS = ("prompt", "text", "content", "document", "body", "message", "span", "excerpt", "quote")
+_COUNT_SUFFIXES = ("tokens", "tokencount")  # model.call records `tokens` (9.6): fine, if it is a number
+_KEY_REFERENCES = ("idempotencykey", "cachekey")  # fine, if the value is a short identifier
 _MAX_DETAIL_STR = 512
 _MAX_DETAIL_BYTES = 4096
+
+
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _short_id(v: Any) -> bool:
+    return isinstance(v, str) and 0 < len(v) <= 128 and not any(c.isspace() for c in v)
 
 
 def _check_detail_key(key: Any, value: Any) -> None:
     if not isinstance(key, str) or not _KEY_RE.fullmatch(key):
         raise ValueError(f"audit detail key {key!r:.40} must match [A-Za-z0-9_.-]{{1,64}}")
-    n = re.sub(r"[-_\s]", "", key.lower())
+    n = re.sub(r"[-_.\s]", "", key.lower())
+    if n.endswith(_COUNT_SUFFIXES):
+        if _is_int(value):
+            return
+        raise ValueError(f"audit detail key {key!r} must hold a number")
     if any(part in n for part in _STRONG_PARTS):
         raise ValueError(f"audit detail key {key!r} is not allowed (secrets)")
+    segments = [x.lower() for x in re.split(r"[-_.]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)) if x]
+    if "key" in segments:  # a bare "key" segment: only the known reference keys, and only with a short id
+        if n in _KEY_REFERENCES and _short_id(value):
+            return
+        raise ValueError(f"audit detail key {key!r} is not allowed (keys are secrets unless a known reference)")
     if any(part in n for part in _CONTENT_PARTS):
         if n.endswith("hash") and isinstance(value, str) and ids.is_hash(value):
             return
-        if n.endswith("id") and isinstance(value, str) and len(value) <= 128 and not any(c.isspace() for c in value):
+        if n.endswith("id") and _short_id(value):
             return
-        if n.endswith("count") and isinstance(value, int) and not isinstance(value, bool):
+        if n.endswith("count") and _is_int(value):
             return
         raise ValueError(f"audit detail key {key!r} is not allowed (documents, prompts); references only")
 
@@ -411,8 +442,8 @@ def _check_detail(detail: dict[str, Any]) -> dict[str, Any]:
     def walk(v: Any, path: str) -> None:
         if isinstance(v, float):
             raise ValueError(f"audit detail {path}: floats are not allowed")
-        if isinstance(v, (bytes, bytearray, memoryview, set, frozenset)):
-            raise ValueError(f"audit detail {path}: only JSON values are allowed (no bytes or sets)")
+        if not isinstance(v, (str, int, bool, type(None), dict, list, tuple)):
+            raise ValueError(f"audit detail {path}: only JSON values are allowed, not {type(v).__name__}")
         if isinstance(v, str) and len(v) > _MAX_DETAIL_STR:
             raise ValueError(f"audit detail {path}: string over {_MAX_DETAIL_STR} chars looks like document text")
         if isinstance(v, dict):
@@ -424,7 +455,7 @@ def _check_detail(detail: dict[str, Any]) -> dict[str, Any]:
                 walk(x, f"{path}[{i}]")
 
     walk(detail, "detail")
-    if len(json.dumps(detail, default=str)) > _MAX_DETAIL_BYTES:
+    if len(json.dumps(detail)) > _MAX_DETAIL_BYTES:
         raise ValueError(f"audit detail is over {_MAX_DETAIL_BYTES} bytes in total")
     return detail
 

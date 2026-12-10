@@ -27,8 +27,7 @@ MUTATIONS = [
     ("approval case check off", 'approval["case_id"] != case_id', "False"),
     ("receipt status unchecked", 'receipt.status not in ("PUBLISHED", "ACTIVE")', "False"),
     ("later reject ignored", 'any(a["decision"].decision != "approve" for a in newer)', "False"),
-    ("labels do not inherit", "inherited = [self.label_of(p) for p in self._parents.get(artifact_id, ())"
-     " if p in self._own]", "inherited = []"),
+    ("labels do not inherit", "if parent in self._own and parent not in seen:", "if False:"),
     ("mapping->rule edge dropped", "self._link(rule_artifact, mapping.id)", "pass"),
     ("rule->obligation edge dropped", '[f"obligation:{okey}"])\n        return RuleRef(rule_id=key[0]',
      '[])\n        return RuleRef(rule_id=key[0]'),
@@ -38,6 +37,12 @@ MUTATIONS = [
     ("approval ignores the rule's case", 'entry["case_id"] != case_id', "False"),
     ("identity not normalised", 'unicodedata.normalize("NFKC", name)', "name"),
     ("blank author allowed", "if not _identity(author):", "if False:"),
+    ("clause id can be taken over", "if c.id in self._clauses:", "if False:"),
+    ("clause may claim another circular", "if c.circular_id != circular.id:", "if False:"),
+    ("pack may list another rule's impact", "if self._impacts[impact_id].rule_hash != pack.rule.rule_hash:",
+     "if False:"),
+    ("pack lineage may differ from its rule", "if pack.lineage.rule != pack.rule:", "if False:"),
+    ("pack case may differ from the rule's", 'if pack.case_id != entry["case_id"]:', "if False:"),
 ]
 
 

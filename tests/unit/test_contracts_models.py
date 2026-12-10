@@ -310,3 +310,50 @@ def test_unit_fields_use_the_same_strictness():
     for bad in ("1e-1", "NaN", "2", "-0.5", 0):
         with pytest.raises(ValidationError):
             m.PolicyHit.model_validate({**SAMPLES["PolicyHit"], "score": bad})
+
+
+# ---- review 3: legitimate audit details, canonical decimals, JSON-only values ----
+
+def test_the_model_call_audit_fields_from_section_9_6_are_accepted():
+    detail = {
+        "call_id": "c-1", "task": "extract_obligations", "data_class": "INTERNAL",
+        "input_artifacts": ["circular:CIR-1"], "deployment_mode": "private_endpoint", "candidates": ["strong-1"],
+        "failover_chain": [], "model_used": "strong-1", "provider": "cloud", "input_hash": H, "output_hash": H2,
+        "tokens": 1234, "latency_ms": 850, "outcome": "ok", "reason": "",
+    }
+    m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "action": "model.call", "detail": detail})
+
+
+@pytest.mark.parametrize("key, value", [
+    ("tokens", 10), ("prompt_tokens", 10), ("token_count", 10), ("idempotency_key", "req-123"),
+    ("cache_key", "abc123"), ("keycloak_realm", "bank"), ("monkey", "x"),
+])
+def test_audit_detail_allows_counts_and_idempotency_keys_but_not_lookalike_false_positives(key, value):
+    m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": {key: value}})
+
+
+@pytest.mark.parametrize("key, value", [
+    ("tokens", "abc.def.ghi"), ("tokens", True), ("key", "hunter2"), ("api_key", "hunter2"), ("signing_key", "x"),
+    ("idempotency_key", "has a space"), ("cache_key", "x" * 200),
+])
+def test_audit_detail_still_rejects_secrets_in_these_places(key, value):
+    with pytest.raises(ValidationError):
+        m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": {key: value}})
+
+
+def test_decimals_serialise_in_one_canonical_plain_form():
+    from decimal import Decimal
+
+    rep = m.ImpactReport.model_validate({**SAMPLES["ImpactReport"], "fire_rate": Decimal("1E+2")})
+    assert json.loads(rep.model_dump_json())["fire_rate"] == "100"
+    assert rep.model_dump()["fire_rate"] == "100"
+    assert json.loads(m.PolicyHit.model_validate({**SAMPLES["PolicyHit"], "score": Decimal("5E-1")})
+                      .model_dump_json())["score"] == "0.5"
+
+
+@pytest.mark.parametrize("detail", [
+    {"when": datetime(2027, 3, 1, tzinfo=UTC)}, {"o": object()}, {"d": {"x": object()}},
+])
+def test_audit_detail_accepts_only_json_values(detail):
+    with pytest.raises(ValidationError):
+        m.AuditEvent.model_validate({**SAMPLES["AuditEvent"], "detail": detail})

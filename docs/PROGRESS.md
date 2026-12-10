@@ -58,16 +58,18 @@ Evidence rule: a task is ticked only with the command that proved it.
 
 ### P1 Contracts and data layer (spec 12, 27)
 - [x] P1.1 `services/contracts`: ids, errors, shared models, protocols (27.1 to 27.6), with fakes
-  Evidence (2026-12-10, web VM, Python 3.12.3, pydantic 2.14.4): `make test-fast` -> `340 passed, 15 deselected`
+  Evidence (2026-12-10, web VM, Python 3.12.3, pydantic 2.14.4): `make test-fast` -> `363 passed, 15 deselected`
   (was 133); `ruff check .` clean; `make check-schemas` up to date (31 new `schemas/contract_*.schema.json`), also
   verified with pydantic 2.13.5 via `PYTHONPATH=<dir with 2.13.5> python tools/export_schemas.py --check`;
   `make compose-lint` ok. New tests: `tests/unit/test_contracts_*.py` and `tests/contracts/` (ICD-1 suite run
-  against `InMemoryRegistry`). Mutation check: `python tools/mutation_check_registry.py` -> `23/23 caught` (23
+  against `InMemoryRegistry`). Mutation check: `python tools/mutation_check_registry.py` -> `28/28 caught` (28
   deliberate weakenings of the fake, each makes the suite fail). `make test` (slow) not re-run: nothing under
   `services/rules` changed. Fakes exist only for `Registry` and `AuditLog`; other protocols are signatures.
   `invariant-guardian` review 1: BLOCK (pack overwrite, label inheritance, missing suite tests, plus should-fix items).
   Review 2: BLOCK (labels only floored at insert time so a later raise did not cascade; objects not re-validated on
-  the way in; audit keys unbounded). All fixed with tests. Review 3: see the session log.
+  the way in; audit keys unbounded). Review 3: BLOCK (a second circular could take over a clause id; a pack could
+  list another rule's impacts or a different case; audit guard rejected the spec's own `tokens` field). All fixed
+  with tests. Review 4: see the session log.
 - [ ] P1.2 PostgreSQL schema + Alembic migrations for section 12 tables
 - [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
 - [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
@@ -216,8 +218,15 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
   approval can back several deployments (single use belongs to the P6.4 token).
 - `AuditEvent.detail`: keys must match `[A-Za-z0-9_.-]{1,64}`; secret-like keys always reject; content-like keys
   (`text`, `span`, `excerpt`, ...) reject unless they end in `hash`/`id`/`count` and hold a hash, a short id or an
-  int; strings over 512 chars, bytes, sets, floats and a total over 4 KB reject. Decimal fields accept only plain
-  decimal strings (same pattern as the JSON Schema).
+  int; `tokens`/`*_tokens`/`token_count` must be ints; `idempotency_key`/`cache_key` must be short ids; values must
+  be JSON types; strings over 512 chars, floats and a total over 4 KB reject. Decimal fields accept a plain decimal
+  string (same pattern as the JSON Schema) or a finite Decimal object, and always serialise in plain form
+  (`1E+2` -> `"100"`); a non-Decimal at serialisation time is an error.
+- Known limits, not fixed in P1.1: (a) free text can still hide in the VALUE of an innocent key (up to 512 chars,
+  4 KB total); (b) `Obligation.condition` and `.extraction` (in `services/registry/models.py`, unchanged) accept
+  floats: apply the no-float walker in P5.2; (c) confusable-character author names (Cyrillic `а`) pass the
+  self-approval check: the real control is comparing stable subject ids in the token and OPA (P6.4/P7.1); (d) the
+  real registry's label query (P1.3, a recursive CTE) needs the same cycle guard the fake has.
 - All contract models are `frozen`; `AuditLog.append` re-validates because nested dicts stay mutable. Free-form
   dicts that carry money (`risk_inputs`, `impact_summary`) reject floats. JSON Schemas for Decimal, hash and id
   fields are explicit (string plus pattern), so they no longer change with the pydantic version.
@@ -281,7 +290,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
-| 2026-12-10 | P1.1 contracts | `make test-fast` 340 passed, ruff clean, schemas current (also under pydantic 2.13.5); mutation check 23/23 caught. Guardian reviews 1 and 2 both BLOCK, all findings fixed with tests; review 3 pending when this was written. |
+| 2026-12-10 | P1.1 contracts | `make test-fast` 363 passed, ruff clean, schemas current (also under pydantic 2.13.5); mutation check 28/28 caught. Guardian reviews 1, 2 and 3 all BLOCK, every finding fixed with tests; review 4 pending when this was written. |
 | 2026-12-10 | P0 gate re-review, MinIO decision, Postgres plan | GO with the P0.4 waiver; 148 tests (145 + 3 workflow), CI green on `232f197`. ADR 0002 drafted (Proposed). Postgres 16 + `postgresql-16-pgvector` 0.6.0 installed and tested natively in the VM. Nothing pushed. |
 | 2026-12-09 | Web workflow adaptation (docs) | `44a01b4`: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. On `main` since `0767262`. |
 | 2026-12-09 | P0.3 | Passed: 3 workflow tests ran. First try skipped (proxy 403 on `temporal.download`); host then allowed. |
