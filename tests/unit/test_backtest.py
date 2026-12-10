@@ -364,3 +364,61 @@ def test_expiry_is_still_enforced_with_the_single_read(env):
                  expires_at=NOW + timedelta(days=1))
     with pytest.raises(errors.PolicyViolation):
         late.run(plain_rule(), "snapshot:short")
+
+
+def _one_big_group(tmp_path, n):
+    rows = [rec(i, f"2027-01-02 10:{i % 60:02d}:00", amount="10.00", cust="C0") for i in range(n)]
+    store = ParquetSnapshotStore(tmp_path / "big", clock=lambda: NOW)
+    store.create("big", rows, masking_key=KEY, masking_key_id="k")
+    return store
+
+
+def _count_rule():
+    return make_rule(scope=None, aggregate={
+        "fn": "count", "over": "24h", "window": "sliding", "group_by": ["customer_id"], "op": ">=", "value": "2"})
+
+
+def test_a_cross_check_that_would_take_too_long_is_refused_with_a_clear_error(tmp_path):
+    store = _one_big_group(tmp_path, 200)  # one group of 200 rows: 40,000 steps
+    with pytest.raises(errors.PolicyViolation) as e:
+        Backtester(store, clock=lambda: NOW, cross_check_max_work=39_999).run(_count_rule(), "big")
+    msg = str(e.value)
+    assert "40,000" in msg and "39,999" in msg and "200" in msg  # the estimate, the limit, the largest group
+    assert "cross_check_max_work" in msg and "cross_check_max_records" in msg  # and what the owner can do
+    ok = Backtester(store, clock=lambda: NOW, cross_check_max_work=40_000).run(_count_rule(), "big")
+    assert ok.records == 200 and "NOT_CROSS_CHECKED" not in ok.guardrail_flags  # exactly at the limit: runs
+
+
+def test_the_work_limit_counts_squares_per_group_not_rows(tmp_path):
+    rows = [rec(i, "2027-01-02 10:00:00", amount="10.00", cust=f"C{i % 100}") for i in range(200)]
+    store = ParquetSnapshotStore(tmp_path / "many", clock=lambda: NOW)
+    store.create("many", rows, masking_key=KEY, masking_key_id="k")
+    # 100 groups of 2 rows = 400 steps, although one group of 200 rows would be 40,000
+    Backtester(store, clock=lambda: NOW, cross_check_max_work=400).run(_count_rule(), "many")
+    with pytest.raises(errors.PolicyViolation):
+        Backtester(store, clock=lambda: NOW, cross_check_max_work=399).run(_count_rule(), "many")
+
+
+def test_a_flat_rule_costs_one_step_per_row_and_the_current_rule_counts_too(tmp_path):
+    store = _one_big_group(tmp_path, 200)
+    Backtester(store, clock=lambda: NOW, cross_check_max_work=200).run(plain_rule(), "big")
+    with pytest.raises(errors.PolicyViolation):
+        Backtester(store, clock=lambda: NOW, cross_check_max_work=199).run(plain_rule(), "big")
+    with pytest.raises(errors.PolicyViolation):  # new (flat, 200) + current (aggregate, 40,000)
+        Backtester(store, clock=lambda: NOW, cross_check_max_work=40_000).run(
+            plain_rule(), "big", current=_count_rule())
+
+
+def test_the_work_limit_does_not_apply_when_the_cross_check_is_already_off(tmp_path):
+    store = _one_big_group(tmp_path, 200)
+    r = Backtester(store, clock=lambda: NOW, cross_check_max_records=10, cross_check_max_work=1).run(
+        _count_rule(), "big")
+    assert "NOT_CROSS_CHECKED" in r.guardrail_flags  # the flagged path stays the documented alternative
+
+
+def test_the_work_limit_never_changes_a_report_or_the_engine_version(tmp_path):
+    store = _one_big_group(tmp_path, 50)
+    a = Backtester(store, clock=lambda: NOW, cross_check_max_work=10**9)
+    b = Backtester(store, clock=lambda: NOW, cross_check_max_work=2_500)
+    assert a.engine_version == b.engine_version
+    assert a.run(_count_rule(), "big").result_hash == b.run(_count_rule(), "big").result_hash

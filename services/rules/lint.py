@@ -15,8 +15,9 @@ IGNORED and the region is marked inexact. Ignoring a test only makes a region la
     aggregate are compared only when their whole condition is identical (DUPLICATE_RULE).
 Two-valued logic (spec 6.5): a test on NULL is false, so a positive test never matches NULL and `!` is never used
 here, because `!(x > 5)` is true for NULL and flipping it would be unsound.
-Numbers are treated as real numbers: two bounds that leave room only between two representable decimals are not
-reported as unreachable (no false alarm), and an "overlap" may in that rare case be reported when no real value fits.
+Numbers are real numbers, except that fields with a known scale (`_SCALE`: whole days, two-decimal amounts) are
+checked for a gap no representable value can fill, so no OVERLAP is claimed there. For fields without a known scale a
+gap smaller than the data's precision is not reported as unreachable (no false alarm).
 """
 from __future__ import annotations
 

@@ -99,12 +99,16 @@ def _compile(rule: dict, what: str) -> CompiledRule:
 class Backtester:
     def __init__(self, snapshots: ParquetSnapshotStore, *, registry=None, config: GuardrailConfig | None = None,
                  audit=None, clock: Callable[[], datetime] | None = None,
-                 cross_check_max_records: int = 50_000) -> None:
+                 cross_check_max_records: int = 50_000, cross_check_max_work: int = 10_000_000) -> None:
         self.snapshots = snapshots
         self.registry = registry
         self.config = config or GuardrailConfig()
         self.audit = audit
         self.cross_check_max_records = cross_check_max_records
+        # Upper bound on the Python evaluator's inner-loop steps (see `_cross_check_work`). Unlike the record limit it
+        # is NOT part of the engine version: it never changes a report, it only refuses a run (a report either
+        # exists with the same content or is not produced at all).
+        self.cross_check_max_work = cross_check_max_work
         self._clock = clock or (lambda: datetime.now(UTC))
 
     @property
@@ -154,6 +158,8 @@ class Backtester:
         with closing(_sandboxed_connection()) as con:
             con.register("src", table)
             con.execute("CREATE TABLE txns AS SELECT * FROM src")
+            if cross_checked:
+                self._assert_cross_check_affordable(con, records, compiled, compiled_cur)
             fires = self._fires(con, compiled, "fires_new", table if cross_checked else None)
             cur_fires = None
             if compiled_cur is not None:
@@ -176,6 +182,31 @@ class Backtester:
         return report
 
     # ---- steps ----------------------------------------------------------------------------------------------
+    def _assert_cross_check_affordable(self, con, records: int, *rules: CompiledRule | None) -> None:
+        """Refuse, with a clear error, a run whose Python cross-check would take too long. The reference evaluator
+        scans a whole group for every record, so an aggregate costs the sum over groups of (rows in group)^2: one
+        customer with 50,000 transactions is 2.5 billion steps. Nothing is truncated or skipped quietly."""
+        work, biggest = 0, 0
+        for c in rules:
+            if c is None:
+                continue
+            agg = c.rule.aggregate
+            if agg is None:
+                work += records
+                continue
+            cols = ", ".join(FIELDS[g].column for g in agg.group_by)
+            steps, largest = con.execute(
+                f"SELECT coalesce(sum(n * n), 0), coalesce(max(n), 0) FROM "
+                f"(SELECT count(*)::BIGINT AS n FROM txns GROUP BY {cols})").fetchone()
+            work += int(steps)
+            biggest = max(biggest, int(largest))
+        if work > self.cross_check_max_work:
+            raise errors.PolicyViolation(
+                f"the Python cross-check would need about {work:,} steps (limit {self.cross_check_max_work:,}; "
+                f"largest group {biggest:,} rows). Nothing was run. Either raise cross_check_max_work, or set "
+                f"cross_check_max_records below {records:,} so DuckDB alone runs it and the report is "
+                f"flagged {NOT_CROSS_CHECKED}")
+
     def _fires(self, con, compiled: CompiledRule, name: str, cross_check_table) -> int:
         con.execute(f"CREATE TEMP TABLE {name} AS {compile_to_sql(compiled)}")
         if cross_check_table is not None:

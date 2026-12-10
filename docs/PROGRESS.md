@@ -79,6 +79,17 @@ Evidence rule: a task is ticked only with the command that proved it.
   status), so `LocalRuleService` takes the existing rules from the caller for its overlap, shadowing and conflict
   checks. Add `list_rules(...)` to the protocol, the fake, the ICD-1 suite and the Postgres Registry, then let the
   service read them itself.
+  **Snapshot pin (owner decision 2026-12-10, no HMAC):** the Registry stores, per snapshot id, (snapshot hash, label,
+  synthetic flag) in Postgres. The backtester refuses a snapshot whose `meta.json` does not match the pin (a forger who
+  re-hashes `meta.json` can no longer turn real data into "synthetic"). A blocker before real data reaches P6.
+  Guardian re-review (2026-12-10, PASS) should-fix items to fold in: (S1) `result_hash` covers the triple PLUS snapshot id
+  PLUS label, so any uniqueness or cache key on `impact_report` must include the label (document on `ImpactReport`, add a
+  test: same content, different label gives equal numbers and different labels); (S2) `SnapshotMeta.from_dict` must
+  type-check every field (`synthetic` must be a real bool, `masking` in the allowed set, `masking_key_id` matching its
+  pattern) and the protection guard must use `is True`; (S3) malformed `meta.json` (missing key, bad date, non-JSON,
+  JSON list) must be a `SchemaFailure`, not KeyError/ValueError/AttributeError; (N1) the sandbox test should assert
+  the DuckDB error type, not `Exception`; (N2) `_same_snapshot` skips the protection check; do not use the 8-hex engine
+  fingerprint as the only identity of a configuration.
 - [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
 - [ ] P1.5 Hash-chained audit log + verifier
 - **Gate:** lineage query clause -> deployment works on test data; tamper test fails verification; contract tests pass for fakes and real
@@ -341,6 +352,20 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
 - `existing` rules are passed to the service by the caller; the `Registry` protocol has no "list rules" method yet
   (needed with P1.3 or P6).
 
+### Cross-check limits (2026-12-10, owner decision)
+- Done: `Backtester(cross_check_max_work=10_000_000)`. Before the Python cross-check runs, the backtester estimates its
+  cost (flat rule: one step per row; aggregate rule: the sum over groups of rows^2, for the new and the current rule) and
+  raises `PolicyViolation` with the estimate, the limit, the largest group and the two ways out (raise the limit, or
+  lower `cross_check_max_records` so DuckDB alone runs and the report says `NOT_CROSS_CHECKED`). Never a silent skip or
+  truncation. The work limit is NOT in the engine version because it can only refuse a run, never change a report.
+  Tests in `tests/unit/test_backtest.py` (limit boundary, squares per group, flat rule, current rule, off when the
+  cross-check is off, no effect on version or hash).
+- **P6 task:** DuckDB `memory_limit`/`threads` setting and an activity timeout (heartbeat plus start-to-close) on the
+  backtest activity; the cross-check estimate does not bound DuckDB itself.
+- **Later `/dsl-change` item (needs owner approval, guarded file):** replace the quadratic window scan in
+  `services/rules/dsl/evaluate.py` with a sliding window that gives identical results, proven by the differential
+  suite and mutation tests; then the work limit can be lifted.
+
 ### P2.3 to P2.5 notes (2026-12-10)
 - **Owner decision:** non-synthetic snapshots get label RESTRICTED (spec 5.1) and can only be raised, never lowered. The
   backtest report inherits it. If reports must be shown at a lower label, a declassification rule is needed.
@@ -392,6 +417,21 @@ Reviews of `d83de55...HEAD`:
 - **Verdict:** every gate item is MET and no review is left with an unfixed must-fix. GO is recommended, with the
   caveat that the last fixes (the guardian's must-fix, the single read, the sandboxed DuckDB, the metadata checks) have
   tests and mutations but no second review. Not tagged: the owner decides on `phase-2-done`.
+
+### P2 gate re-reviews (2026-12-10, after `7707ea6`)
+- CI run 48546322004 on `7707ea6`: `fast`, `differential`, `supply-chain` and `database` all success. The `database`
+  job ran on GitHub for the first time and passed.
+- `invariant-guardian` on the fixes: PASS (the earlier must-fix is closed; should-fix S1 to S3 are under P1.3).
+- `dsl-semantics` on the fixes: BLOCK, two real bugs in `diff.py`, both fixed afterwards with tests that run the
+  evaluators and mutations: B3 (a changed `effective` period did not block a threshold direction claim) and B4 (ADDED
+  or REMOVED aggregate claimed a strict direction; `count >= 1` is always true). The lint, region and canonical fixes
+  it found sound. After these fixes: diff mutations 21/21, backtest mutations 60/60, `make test-fast` 508 passed.
+  Not re-reviewed by `dsl-semantics` again. `phase-2-done` NOT created: the owner's condition (both reviewers pass on
+  `7707ea6`) was not met.
+- The "unpushed commits" Stop hook is the environment's own `~/.claude/stop-hook-git-check.sh` (outside the repo,
+  edit denied by the launcher settings, rewritten at each session start). It compares against `origin/<session
+  branch>`, so it will keep asking for a push of the session branch, which `CLAUDE.md` forbids. A repo hook cannot
+  override it; the owner can change it only in the environment/launcher configuration.
 
 ### P0 gate re-review (2026-12-10): GO (with waiver)
 | Gate item | Result | Evidence |

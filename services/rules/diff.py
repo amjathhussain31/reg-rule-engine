@@ -61,12 +61,14 @@ def _threshold_sentence(a: CompiledRule, b: CompiledRule, rows_changed: bool) ->
         return None
     if rows_changed:
         # `when` also decides which rows are summed (spec 6.5 item 4), so a threshold direction would be a guess
-        return ("the aggregate test changed together with the condition or scope: the alert volume cannot be "
+        return ("the aggregate test changed together with the condition, scope or period: the alert volume cannot be "
                 "compared automatically")
     if x is None:
-        return "an aggregate test was ADDED: the rule now needs the aggregate to hold as well, so it fires less often"
+        return ("an aggregate test was ADDED: the rule now needs the aggregate to hold as well, "
+                "so it fires on the same rows or fewer")
     if y is None:
-        return "the aggregate test was REMOVED: the rule now fires on every matching row, so it fires more often"
+        return ("the aggregate test was REMOVED: the rule now fires on every matching row, "
+                "so it fires on the same rows or more")
     if any(getattr(x, k) != getattr(y, k) for k in _AGG_SHAPE):
         return ("the aggregate itself changed (function, field, window or grouping): "
                 "alert volume cannot be compared automatically")
@@ -94,7 +96,8 @@ def semantic_summary(a: CompiledRule, b: CompiledRule) -> str:
     rows = _rows_sentence(a, b) if any(f.startswith(("when", "scope")) for f in fields) else None
     if rows:
         parts.append(rows[0].upper() + rows[1:])
-    rows_changed = any(f.startswith(("when", "scope")) for f in fields)
+    # the effective period also decides which rows fire (evaluate._in_effect), so it blocks a direction claim too
+    rows_changed = any(f.startswith(("when", "scope", "effective")) for f in fields)
     thr = _threshold_sentence(a, b, rows_changed) if any(f.startswith("aggregate") for f in fields) else None
     if thr:
         parts.append(thr[0].upper() + thr[1:])

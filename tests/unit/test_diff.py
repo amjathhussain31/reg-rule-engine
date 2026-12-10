@@ -10,7 +10,7 @@ from services.rules.diff import changed_fields, find_conflicts, semantic_summary
 from services.rules.dsl.canonical import rule_hash
 from services.rules.dsl.schema import validate_rule
 from services.rules.service import LocalRuleService
-from tests.helpers import make_rule
+from tests.helpers import fires, make_rule, rec
 
 CASE = "00000000-0000-4000-8000-000000000001"
 
@@ -223,3 +223,25 @@ def test_threshold_direction_is_not_claimed_when_the_condition_also_changed():
 def test_equal_counts_are_possible_so_the_wording_says_so():
     s = semantic_summary(comp(), comp(aggregate=agg("500000.00")))
     assert "the same number or MORE alerts" in s
+
+
+def test_a_period_change_blocks_a_threshold_direction_claim_and_the_claim_is_true_on_data():
+    """Review B3: a lower threshold with a later start date fires LESS, so no 'same number or MORE' may be printed."""
+    recs = [rec(i, f"2027-0{1 + i % 3}-1{i % 9}T10:00:00", amount="1200000.00") for i in range(9)]
+    old, new = make_rule(aggregate=agg("1000000.00")), make_rule(aggregate=agg("500000.00"),
+                                                                   effective={"from": "2027-06-01"})
+    s = semantic_summary(validate_rule(old), validate_rule(new))
+    assert sum(fires(new, recs).values()) < sum(fires(old, recs).values())  # the evaluators: 9 down to 0
+    assert "MORE alerts" not in s and "FEWER alerts" not in s and "cannot be compared automatically" in s
+
+
+def test_added_and_removed_aggregates_do_not_claim_a_strict_direction():
+    """Review B4: `count >= 1` is always true (the row is in its own window), so ADDED can fire on the same rows."""
+    recs = [rec(i, f"2027-01-1{i}T10:00:00", amount="10.00") for i in range(9)]
+    plain = make_rule(aggregate=None)
+    cnt = make_rule(aggregate={"fn": "count", "over": "24h", "window": "sliding", "group_by": ["customer_id"],
+                               "op": ">=", "value": "1"})
+    assert fires(plain, recs) == fires(cnt, recs)
+    for x, y in ((plain, cnt), (cnt, plain)):
+        s = semantic_summary(validate_rule(x), validate_rule(y))
+        assert "fires less often" not in s and "fires more often" not in s and "same rows or" in s

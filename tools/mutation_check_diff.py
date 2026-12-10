@@ -19,6 +19,9 @@ TESTS = ["tests/unit/test_diff.py"]
 
 # (file, old text, new text, what the weakening does)
 MUTATIONS = [
+    (D, 'startswith(("when", "scope", "effective")) for f in fields)\n    thr', 'startswith(("when", "scope")) for f in fields)\n    thr', "a period change no longer blocks a threshold direction claim"),
+    (D, "so it fires on the same rows or fewer", "so it fires less often", "ADDED aggregate claims a strict direction"),
+    (D, "so it fires on the same rows or more", "so it fires more often", "REMOVED aggregate claims a strict direction"),
     (D, "more = b.agg_value < a.agg_value", "more = b.agg_value > a.agg_value", "'>=' threshold direction is reversed"),
     (D, "more = b.agg_value > a.agg_value", "more = b.agg_value < a.agg_value", "'<' threshold direction is reversed"),
     (D, 'skip = {"version", "status"}', 'skip = {"version"}', "a status change counts as a change of meaning"),
