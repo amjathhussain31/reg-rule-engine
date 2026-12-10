@@ -1,0 +1,206 @@
+{
+  "$defs": {
+    "Label": {
+      "description": "Ordered so that max() is the label join: an output inherits the highest input label.",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "title": "Label",
+      "type": "integer"
+    },
+    "Lineage": {
+      "additionalProperties": false,
+      "description": "clause -> obligation -> policy -> rule -> backtest -> approval -> deployment (invariant 3).",
+      "properties": {
+        "approvals": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Approvals",
+          "type": "array"
+        },
+        "clauses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Clauses",
+          "type": "array"
+        },
+        "deployments": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Deployments",
+          "type": "array"
+        },
+        "impacts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Impacts",
+          "type": "array"
+        },
+        "mappings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Mappings",
+          "type": "array"
+        },
+        "obligations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Obligations",
+          "type": "array"
+        },
+        "policy_clause_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Policy Clause Ids",
+          "type": "array"
+        },
+        "rule": {
+          "$ref": "#/$defs/RuleRef"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "Lineage",
+      "type": "object"
+    },
+    "RuleDiff": {
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "$ref": "#/$defs/RuleRef"
+        },
+        "before": {
+          "$ref": "#/$defs/RuleRef"
+        },
+        "changed_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Fields",
+          "type": "array"
+        },
+        "conflicts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Conflicts",
+          "type": "array"
+        },
+        "semantic_summary": {
+          "default": "",
+          "title": "Semantic Summary",
+          "type": "string"
+        }
+      },
+      "required": [
+        "before",
+        "after"
+      ],
+      "title": "RuleDiff",
+      "type": "object"
+    },
+    "RuleRef": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_hash": {
+          "title": "Rule Hash",
+          "type": "string"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "version": {
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id",
+        "version",
+        "rule_hash"
+      ],
+      "title": "RuleRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "case_id": {
+      "minLength": 1,
+      "title": "Case Id",
+      "type": "string"
+    },
+    "critic_findings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Critic Findings",
+      "type": "array"
+    },
+    "diff": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RuleDiff"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "impact_summary": {
+      "additionalProperties": true,
+      "title": "Impact Summary",
+      "type": "object"
+    },
+    "label": {
+      "$ref": "#/$defs/Label"
+    },
+    "lineage": {
+      "$ref": "#/$defs/Lineage"
+    },
+    "open_questions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Open Questions",
+      "type": "array"
+    },
+    "risk_rank": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Risk Rank",
+      "type": "array"
+    },
+    "rule": {
+      "$ref": "#/$defs/RuleRef"
+    }
+  },
+  "required": [
+    "id",
+    "case_id",
+    "rule",
+    "lineage",
+    "label"
+  ],
+  "title": "ApprovalPack",
+  "type": "object"
+}

@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "RuleRef": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_hash": {
+          "title": "Rule Hash",
+          "type": "string"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "version": {
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id",
+        "version",
+        "rule_hash"
+      ],
+      "title": "RuleRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "clause -> obligation -> policy -> rule -> backtest -> approval -> deployment (invariant 3).",
+  "properties": {
+    "approvals": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Approvals",
+      "type": "array"
+    },
+    "clauses": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Clauses",
+      "type": "array"
+    },
+    "deployments": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Deployments",
+      "type": "array"
+    },
+    "impacts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Impacts",
+      "type": "array"
+    },
+    "mappings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Mappings",
+      "type": "array"
+    },
+    "obligations": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Obligations",
+      "type": "array"
+    },
+    "policy_clause_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Policy Clause Ids",
+      "type": "array"
+    },
+    "rule": {
+      "$ref": "#/$defs/RuleRef"
+    }
+  },
+  "required": [
+    "rule"
+  ],
+  "title": "Lineage",
+  "type": "object"
+}

@@ -1,0 +1,35 @@
+{
+  "$defs": {
+    "Label": {
+      "description": "Ordered so that max() is the label join: an output inherits the highest input label.",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "title": "Label",
+      "type": "integer"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "content": {
+      "title": "Content",
+      "type": "string"
+    },
+    "data_class": {
+      "$ref": "#/$defs/Label"
+    },
+    "model_used": {
+      "title": "Model Used",
+      "type": "string"
+    }
+  },
+  "required": [
+    "content",
+    "model_used",
+    "data_class"
+  ],
+  "title": "ChatResult",
+  "type": "object"
+}

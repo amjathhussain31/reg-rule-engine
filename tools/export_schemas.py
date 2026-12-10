@@ -2,14 +2,23 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
+from services.contracts.models import SHARED_MODELS
 from services.registry.models import Circular, Obligation
 from services.rules.dsl.schema import RuleV1
 
 OUT = Path(__file__).resolve().parent.parent / "schemas"
+
+
+def _snake(name: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
 MODELS = {"rule_v1": RuleV1, "circular": Circular, "obligation": Obligation}
+MODELS.update({f"contract_{_snake(n)}": c for n, c in SHARED_MODELS.items()})
 
 
 def render() -> dict[str, str]:

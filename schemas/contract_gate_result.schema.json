@@ -1,0 +1,37 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "allow": {
+      "title": "Allow",
+      "type": "boolean"
+    },
+    "reasons": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reasons",
+      "type": "array"
+    },
+    "required_approvals": {
+      "minimum": 0,
+      "title": "Required Approvals",
+      "type": "integer"
+    },
+    "risk_tier": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "title": "Risk Tier",
+      "type": "string"
+    }
+  },
+  "required": [
+    "allow",
+    "risk_tier",
+    "required_approvals"
+  ],
+  "title": "GateResult",
+  "type": "object"
+}

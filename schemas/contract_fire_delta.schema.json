@@ -1,0 +1,31 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "current_rule_hash": {
+      "title": "Current Rule Hash",
+      "type": "string"
+    },
+    "fire_rate_delta": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Fire Rate Delta"
+    },
+    "fires_delta": {
+      "title": "Fires Delta",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "current_rule_hash",
+    "fires_delta",
+    "fire_rate_delta"
+  ],
+  "title": "FireDelta",
+  "type": "object"
+}

@@ -1,0 +1,42 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "artifact_id": {
+      "title": "Artifact Id",
+      "type": "string"
+    },
+    "engine": {
+      "title": "Engine",
+      "type": "string"
+    },
+    "published_at": {
+      "format": "date-time",
+      "title": "Published At",
+      "type": "string"
+    },
+    "rule_hash": {
+      "title": "Rule Hash",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "PUBLISHED",
+        "ACTIVE",
+        "INACTIVE",
+        "FAILED",
+        "UNSUPPORTED"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "engine",
+    "artifact_id",
+    "rule_hash",
+    "published_at",
+    "status"
+  ],
+  "title": "Receipt",
+  "type": "object"
+}

@@ -1,0 +1,38 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "fire_rate": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Fire Rate"
+    },
+    "fires": {
+      "minimum": 0,
+      "title": "Fires",
+      "type": "integer"
+    },
+    "records": {
+      "minimum": 0,
+      "title": "Records",
+      "type": "integer"
+    },
+    "segment": {
+      "title": "Segment",
+      "type": "string"
+    }
+  },
+  "required": [
+    "segment",
+    "records",
+    "fires",
+    "fire_rate"
+  ],
+  "title": "SegmentStat",
+  "type": "object"
+}

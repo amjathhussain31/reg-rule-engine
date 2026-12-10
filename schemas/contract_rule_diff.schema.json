@@ -1,0 +1,64 @@
+{
+  "$defs": {
+    "RuleRef": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_hash": {
+          "title": "Rule Hash",
+          "type": "string"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "version": {
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id",
+        "version",
+        "rule_hash"
+      ],
+      "title": "RuleRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "after": {
+      "$ref": "#/$defs/RuleRef"
+    },
+    "before": {
+      "$ref": "#/$defs/RuleRef"
+    },
+    "changed_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Changed Fields",
+      "type": "array"
+    },
+    "conflicts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Conflicts",
+      "type": "array"
+    },
+    "semantic_summary": {
+      "default": "",
+      "title": "Semantic Summary",
+      "type": "string"
+    }
+  },
+  "required": [
+    "before",
+    "after"
+  ],
+  "title": "RuleDiff",
+  "type": "object"
+}

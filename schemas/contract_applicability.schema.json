@@ -1,0 +1,68 @@
+{
+  "$defs": {
+    "ApplicabilityReason": {
+      "additionalProperties": false,
+      "properties": {
+        "clause_id": {
+          "title": "Clause Id",
+          "type": "string"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "ge": 0,
+          "le": 1,
+          "title": "Confidence"
+        },
+        "profile_fields_used": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Profile Fields Used",
+          "type": "array"
+        }
+      },
+      "required": [
+        "clause_id",
+        "confidence"
+      ],
+      "title": "ApplicabilityReason",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "circular_id": {
+      "title": "Circular Id",
+      "type": "string"
+    },
+    "reasons": {
+      "items": {
+        "$ref": "#/$defs/ApplicabilityReason"
+      },
+      "title": "Reasons",
+      "type": "array"
+    },
+    "verdict": {
+      "enum": [
+        "applies",
+        "not_applies",
+        "ambiguous"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "required": [
+    "circular_id",
+    "verdict"
+  ],
+  "title": "Applicability",
+  "type": "object"
+}

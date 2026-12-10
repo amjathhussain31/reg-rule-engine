@@ -1,0 +1,202 @@
+{
+  "$defs": {
+    "FireDelta": {
+      "additionalProperties": false,
+      "properties": {
+        "current_rule_hash": {
+          "title": "Current Rule Hash",
+          "type": "string"
+        },
+        "fire_rate_delta": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Fire Rate Delta"
+        },
+        "fires_delta": {
+          "title": "Fires Delta",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "current_rule_hash",
+        "fires_delta",
+        "fire_rate_delta"
+      ],
+      "title": "FireDelta",
+      "type": "object"
+    },
+    "Label": {
+      "description": "Ordered so that max() is the label join: an output inherits the highest input label.",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "title": "Label",
+      "type": "integer"
+    },
+    "MaskedAlert": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Fields",
+          "type": "object"
+        },
+        "record_ref": {
+          "title": "Record Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "record_ref"
+      ],
+      "title": "MaskedAlert",
+      "type": "object"
+    },
+    "SegmentStat": {
+      "additionalProperties": false,
+      "properties": {
+        "fire_rate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Fire Rate"
+        },
+        "fires": {
+          "minimum": 0,
+          "title": "Fires",
+          "type": "integer"
+        },
+        "records": {
+          "minimum": 0,
+          "title": "Records",
+          "type": "integer"
+        },
+        "segment": {
+          "title": "Segment",
+          "type": "string"
+        }
+      },
+      "required": [
+        "segment",
+        "records",
+        "fires",
+        "fire_rate"
+      ],
+      "title": "SegmentStat",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "by_segment": {
+      "items": {
+        "$ref": "#/$defs/SegmentStat"
+      },
+      "title": "By Segment",
+      "type": "array"
+    },
+    "delta_vs_current": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FireDelta"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "engine_version": {
+      "minLength": 1,
+      "title": "Engine Version",
+      "type": "string"
+    },
+    "fire_rate": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "title": "Fire Rate"
+    },
+    "fires": {
+      "minimum": 0,
+      "title": "Fires",
+      "type": "integer"
+    },
+    "guardrail_flags": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Guardrail Flags",
+      "type": "array"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "label": {
+      "$ref": "#/$defs/Label"
+    },
+    "records": {
+      "minimum": 0,
+      "title": "Records",
+      "type": "integer"
+    },
+    "result_hash": {
+      "title": "Result Hash",
+      "type": "string"
+    },
+    "rule_hash": {
+      "title": "Rule Hash",
+      "type": "string"
+    },
+    "snapshot_hash": {
+      "title": "Snapshot Hash",
+      "type": "string"
+    },
+    "snapshot_id": {
+      "title": "Snapshot Id",
+      "type": "string"
+    },
+    "top_new_alerts": {
+      "items": {
+        "$ref": "#/$defs/MaskedAlert"
+      },
+      "title": "Top New Alerts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "rule_hash",
+    "snapshot_id",
+    "snapshot_hash",
+    "engine_version",
+    "records",
+    "fires",
+    "fire_rate",
+    "result_hash",
+    "label"
+  ],
+  "title": "ImpactReport",
+  "type": "object"
+}

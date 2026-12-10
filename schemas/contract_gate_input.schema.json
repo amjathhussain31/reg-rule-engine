@@ -1,0 +1,133 @@
+{
+  "$defs": {
+    "Actor": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Roles",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "Actor",
+      "type": "object"
+    },
+    "CaseInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "minLength": 1,
+          "title": "Author",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "requested_by": {
+          "minLength": 1,
+          "title": "Requested By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "requested_by",
+        "author"
+      ],
+      "title": "CaseInfo",
+      "type": "object"
+    },
+    "RuleGateInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/RuleRef"
+        },
+        "risk_inputs": {
+          "additionalProperties": true,
+          "title": "Risk Inputs",
+          "type": "object"
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "title": "RuleGateInfo",
+      "type": "object"
+    },
+    "RuleRef": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_hash": {
+          "title": "Rule Hash",
+          "type": "string"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "version": {
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id",
+        "version",
+        "rule_hash"
+      ],
+      "title": "RuleRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "actor": {
+      "$ref": "#/$defs/Actor"
+    },
+    "case": {
+      "$ref": "#/$defs/CaseInfo"
+    },
+    "environment": {
+      "title": "Environment",
+      "type": "string"
+    },
+    "guardrail_flags": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Guardrail Flags",
+      "type": "array"
+    },
+    "impact_summary": {
+      "additionalProperties": true,
+      "title": "Impact Summary",
+      "type": "object"
+    },
+    "rule": {
+      "$ref": "#/$defs/RuleGateInfo"
+    }
+  },
+  "required": [
+    "case",
+    "rule",
+    "actor",
+    "environment"
+  ],
+  "title": "GateInput",
+  "type": "object"
+}

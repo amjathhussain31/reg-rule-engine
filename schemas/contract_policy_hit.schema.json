@@ -1,0 +1,54 @@
+{
+  "$defs": {
+    "Label": {
+      "description": "Ordered so that max() is the label join: an output inherits the highest input label.",
+      "enum": [
+        0,
+        1,
+        2
+      ],
+      "title": "Label",
+      "type": "integer"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "chunk_id": {
+      "title": "Chunk Id",
+      "type": "string"
+    },
+    "label": {
+      "$ref": "#/$defs/Label"
+    },
+    "policy_clause_id": {
+      "title": "Policy Clause Id",
+      "type": "string"
+    },
+    "policy_hash": {
+      "title": "Policy Hash",
+      "type": "string"
+    },
+    "score": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "ge": 0,
+      "le": 1,
+      "title": "Score"
+    }
+  },
+  "required": [
+    "chunk_id",
+    "policy_clause_id",
+    "policy_hash",
+    "score",
+    "label"
+  ],
+  "title": "PolicyHit",
+  "type": "object"
+}

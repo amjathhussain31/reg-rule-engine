@@ -1,0 +1,27 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "author": {
+      "minLength": 1,
+      "title": "Author",
+      "type": "string"
+    },
+    "id": {
+      "minLength": 1,
+      "title": "Id",
+      "type": "string"
+    },
+    "requested_by": {
+      "minLength": 1,
+      "title": "Requested By",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "requested_by",
+    "author"
+  ],
+  "title": "CaseInfo",
+  "type": "object"
+}

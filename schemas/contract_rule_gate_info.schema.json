@@ -1,0 +1,46 @@
+{
+  "$defs": {
+    "RuleRef": {
+      "additionalProperties": false,
+      "properties": {
+        "rule_hash": {
+          "title": "Rule Hash",
+          "type": "string"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "version": {
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rule_id",
+        "version",
+        "rule_hash"
+      ],
+      "title": "RuleRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "ref": {
+      "$ref": "#/$defs/RuleRef"
+    },
+    "risk_inputs": {
+      "additionalProperties": true,
+      "title": "Risk Inputs",
+      "type": "object"
+    }
+  },
+  "required": [
+    "ref"
+  ],
+  "title": "RuleGateInfo",
+  "type": "object"
+}

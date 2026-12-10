@@ -1,0 +1,28 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "breaches": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Breaches",
+      "type": "array"
+    },
+    "healthy": {
+      "title": "Healthy",
+      "type": "boolean"
+    },
+    "metrics": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Metrics",
+      "type": "object"
+    }
+  },
+  "required": [
+    "healthy"
+  ],
+  "title": "MonitorResult",
+  "type": "object"
+}

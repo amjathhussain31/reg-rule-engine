@@ -1,0 +1,72 @@
+{
+  "$defs": {
+    "RolloutStage": {
+      "additionalProperties": false,
+      "properties": {
+        "check_interval": {
+          "title": "Check Interval",
+          "type": "string"
+        },
+        "min_dwell": {
+          "title": "Min Dwell",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "percent": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Percent",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "percent",
+        "min_dwell",
+        "check_interval"
+      ],
+      "title": "RolloutStage",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "breach_rules": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Breach Rules",
+      "type": "array"
+    },
+    "stages": {
+      "items": {
+        "$ref": "#/$defs/RolloutStage"
+      },
+      "minItems": 1,
+      "title": "Stages",
+      "type": "array"
+    },
+    "tolerances": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          }
+        ]
+      },
+      "title": "Tolerances",
+      "type": "object"
+    }
+  },
+  "required": [
+    "stages"
+  ],
+  "title": "RolloutPlan",
+  "type": "object"
+}

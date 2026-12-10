@@ -1,0 +1,103 @@
+{
+  "$defs": {
+    "ApprovalClaims": {
+      "additionalProperties": false,
+      "properties": {
+        "approver": {
+          "minLength": 1,
+          "title": "Approver",
+          "type": "string"
+        },
+        "case_id": {
+          "minLength": 1,
+          "title": "Case Id",
+          "type": "string"
+        },
+        "expires_at": {
+          "format": "date-time",
+          "title": "Expires At",
+          "type": "string"
+        },
+        "issued_at": {
+          "format": "date-time",
+          "title": "Issued At",
+          "type": "string"
+        },
+        "max_stage": {
+          "enum": [
+            "shadow",
+            "canary",
+            "live"
+          ],
+          "title": "Max Stage",
+          "type": "string"
+        },
+        "nonce": {
+          "minLength": 1,
+          "title": "Nonce",
+          "type": "string"
+        },
+        "role": {
+          "minLength": 1,
+          "title": "Role",
+          "type": "string"
+        },
+        "rule_hash": {
+          "title": "Rule Hash",
+          "type": "string"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "target_engines": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Target Engines",
+          "type": "array"
+        },
+        "version": {
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "case_id",
+        "rule_id",
+        "version",
+        "rule_hash",
+        "approver",
+        "role",
+        "target_engines",
+        "max_stage",
+        "issued_at",
+        "expires_at",
+        "nonce"
+      ],
+      "title": "ApprovalClaims",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "claims": {
+      "$ref": "#/$defs/ApprovalClaims"
+    },
+    "token": {
+      "format": "password",
+      "title": "Token",
+      "type": "string",
+      "writeOnly": true
+    }
+  },
+  "required": [
+    "token",
+    "claims"
+  ],
+  "title": "ApprovalToken",
+  "type": "object"
+}

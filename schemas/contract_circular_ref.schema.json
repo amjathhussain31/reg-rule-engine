@@ -1,0 +1,25 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "circular_id": {
+      "title": "Circular Id",
+      "type": "string"
+    },
+    "clause_count": {
+      "minimum": 0,
+      "title": "Clause Count",
+      "type": "integer"
+    },
+    "content_hash": {
+      "title": "Content Hash",
+      "type": "string"
+    }
+  },
+  "required": [
+    "circular_id",
+    "content_hash",
+    "clause_count"
+  ],
+  "title": "CircularRef",
+  "type": "object"
+}

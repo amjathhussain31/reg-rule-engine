@@ -1,0 +1,21 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "fields": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Fields",
+      "type": "object"
+    },
+    "record_ref": {
+      "title": "Record Ref",
+      "type": "string"
+    }
+  },
+  "required": [
+    "record_ref"
+  ],
+  "title": "MaskedAlert",
+  "type": "object"
+}

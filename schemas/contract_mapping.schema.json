@@ -1,0 +1,69 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "backtestable": {
+      "title": "Backtestable",
+      "type": "boolean"
+    },
+    "explanation": {
+      "default": "",
+      "title": "Explanation",
+      "type": "string"
+    },
+    "id": {
+      "title": "Id",
+      "type": "string"
+    },
+    "obligation_id": {
+      "title": "Obligation Id",
+      "type": "string"
+    },
+    "policy_clause_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Policy Clause Ids",
+      "type": "array"
+    },
+    "policy_hashes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Policy Hashes",
+      "type": "array"
+    },
+    "required_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Required Fields",
+      "type": "array"
+    },
+    "rule_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Rule Ids",
+      "type": "array"
+    },
+    "verdict": {
+      "enum": [
+        "COVERED",
+        "PARTIAL",
+        "GAP",
+        "CONFLICT",
+        "NON_AUTOMATABLE"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "obligation_id",
+    "verdict",
+    "backtestable"
+  ],
+  "title": "Mapping",
+  "type": "object"
+}

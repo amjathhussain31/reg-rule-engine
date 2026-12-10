@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "clause_id": {
+      "title": "Clause Id",
+      "type": "string"
+    },
+    "confidence": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "ge": 0,
+      "le": 1,
+      "title": "Confidence"
+    },
+    "profile_fields_used": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Profile Fields Used",
+      "type": "array"
+    }
+  },
+  "required": [
+    "clause_id",
+    "confidence"
+  ],
+  "title": "ApplicabilityReason",
+  "type": "object"
+}

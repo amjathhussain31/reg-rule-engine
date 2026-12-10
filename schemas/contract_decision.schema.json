@@ -1,0 +1,35 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "approver": {
+      "minLength": 1,
+      "title": "Approver",
+      "type": "string"
+    },
+    "comment": {
+      "default": "",
+      "title": "Comment",
+      "type": "string"
+    },
+    "decision": {
+      "enum": [
+        "approve",
+        "reject",
+        "changes"
+      ],
+      "title": "Decision",
+      "type": "string"
+    },
+    "rule_hash": {
+      "title": "Rule Hash",
+      "type": "string"
+    }
+  },
+  "required": [
+    "approver",
+    "decision",
+    "rule_hash"
+  ],
+  "title": "Decision",
+  "type": "object"
+}
