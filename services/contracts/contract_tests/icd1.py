@@ -1,0 +1,305 @@
+"""ICD-1 contract suite for `Registry`. Subclass it in a `Test*` class and provide a `registry` fixture that
+returns a fresh, empty registry (see tests/contracts/conftest.py). Every implementation must pass all of it."""
+from __future__ import annotations
+
+import copy
+from datetime import UTC, datetime
+
+import pytest
+
+from services.contracts import errors, ids
+from services.contracts.models import (
+    ApprovalPack,
+    Decision,
+    ImpactReport,
+    Lineage,
+    Mapping,
+    Receipt,
+    RuleRef,
+)
+from services.contracts.protocols import Registry
+from services.registry.labels import Label
+from services.registry.models import Circular, Clause, Obligation, span_hash
+from services.rules.dsl.canonical import rule_hash
+
+CLAUSE_TEXT = ("Reporting entities shall report all cash deposits\n of INR 1,000,000 or more\n"
+               "made by a customer in a day within 15 days.")
+SPAN = "shall report all cash deposits of INR 1,000,000 or more"
+CIRCULAR_ID = "CIR-2027-03"
+CLAUSE_ID = "CIR-2027-03/4.2(b)"
+H = "sha256:" + "a" * 64
+U1 = "123e4567-e89b-42d3-a456-426614174001"
+U2 = "123e4567-e89b-42d3-a456-426614174002"
+U3 = "123e4567-e89b-42d3-a456-426614174003"
+NOW = datetime(2027, 3, 1, 10, tzinfo=UTC)
+
+RULE = {
+    "dsl_version": "1.0", "id": "AML-CTR-001", "version": 3, "status": "draft",
+    "scope": {"segments": ["retail"], "channels": ["branch"], "currency": "INR", "timezone": "Asia/Kolkata"},
+    "when": "txn.type == 'cash_deposit'",
+    "aggregate": {"fn": "sum", "field": "txn.amount", "over": "24h", "window": "sliding",
+                  "group_by": ["customer_id"], "op": ">=", "value": "1000000.00"},
+    "action": {"type": "raise_alert", "queue": "CTR", "severity": "medium"},
+    "effective": {"from": "2027-01-01"},
+    "rationale": "Cash deposits per customer over 24 hours at or above the threshold require reporting.",
+    "provenance": {"circular": CIRCULAR_ID, "clause": "4.2(b)", "obligation": "OBL-0142", "span_hash": "sha256:abc"},
+}
+
+
+def make_circular(label: Label = Label.PUBLIC) -> Circular:
+    clause = Clause(id=CLAUSE_ID, circular_id=CIRCULAR_ID, path=["4", "4.2", "(b)"], text=CLAUSE_TEXT)
+    return Circular(id=CIRCULAR_ID, content_hash=H, title="Cash reporting", label=label, clauses=[clause])
+
+
+def make_obligation(**kw) -> Obligation:
+    base = dict(id="OBL-0142", clause_id=CLAUSE_ID, modality="MUST", actor="reporting_entity",
+                action="report_cash_transactions", span_text=SPAN, span_hash=span_hash(SPAN),
+                threshold={"op": ">=", "value": "1000000", "unit": "INR"})
+    base.update(kw)
+    return Obligation(**base)
+
+
+def make_rule(**kw) -> dict:
+    rule = copy.deepcopy(RULE)
+    rule.update(kw)
+    return rule
+
+
+def make_mapping(rule_artifact: str = "rule:AML-CTR-001@3", **kw) -> Mapping:
+    base = dict(id=f"mapping:{U1}", obligation_id="obligation:OBL-0142", verdict="PARTIAL",
+                policy_clause_ids=["POL-AML-7/2"], policy_hashes=[H], rule_ids=[rule_artifact],
+                explanation="policy covers part", required_fields=["txn.amount"], backtestable=True)
+    base.update(kw)
+    return Mapping.model_validate(base)
+
+
+def make_impact(rule_hash_value: str, impact_id: str = f"impact:{U2}", **kw) -> ImpactReport:
+    base = dict(id=impact_id, rule_hash=rule_hash_value, snapshot_id="snapshot:s1", snapshot_hash=H,
+                engine_version="ref-1.0", records=1000, fires=25, fire_rate="0.025", result_hash=H,
+                label="INTERNAL")
+    base.update(kw)
+    return ImpactReport.model_validate(base)
+
+
+class Icd1Suite:
+    """All tests take the `registry` fixture."""
+
+    # -- helpers --
+    def seed(self, registry: Registry, author: str = "agent") -> RuleRef:
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        return registry.put_rule_version(make_rule(), "case-1", author)
+
+    # -- circulars and clauses --
+    def test_circular_and_clause_round_trip(self, registry):
+        registry.put_circular(make_circular())
+        assert registry.get_circular(CIRCULAR_ID).title == "Cash reporting"
+        assert registry.get_clause(CLAUSE_ID).text == CLAUSE_TEXT
+        assert registry.get_clause(f"clause:{CLAUSE_ID}").id == CLAUSE_ID  # artefact-id form works too
+
+    def test_missing_things_raise_not_found(self, registry):
+        for call in (lambda: registry.get_circular("CIR-NOPE"), lambda: registry.get_clause("CIR-NOPE/1"),
+                     lambda: registry.get_obligations(["OBL-NOPE"]), lambda: registry.get_mappings([f"mapping:{U3}"]),
+                     lambda: registry.get_impact_report(f"impact:{U3}"), lambda: registry.label_of("snapshot:nope")):
+            with pytest.raises(errors.NotFound):
+                call()
+
+    # -- obligations: invariant 2 --
+    def test_grounded_obligations_are_stored_and_returned(self, registry):
+        registry.put_circular(make_circular())
+        out = registry.put_obligations("case-1", [make_obligation()])
+        assert out == ["obligation:OBL-0142"]
+        assert registry.get_obligations(out)[0].span_text == SPAN
+
+    def test_ungrounded_obligation_is_rejected_and_the_whole_batch_is_not_stored(self, registry):
+        registry.put_circular(make_circular())
+        bad_span = "shall report all cash deposits of INR 9,999,999 or more"
+        bad = make_obligation(id="OBL-0143", span_text=bad_span, span_hash=span_hash(bad_span), threshold=None)
+        with pytest.raises(errors.GroundingFailure):
+            registry.put_obligations("case-1", [make_obligation(), bad])
+        with pytest.raises(errors.NotFound):  # nothing from the failed batch was kept
+            registry.get_obligations(["OBL-0142"])
+
+    def test_obligation_for_an_unknown_clause_is_not_found(self, registry):
+        registry.put_circular(make_circular())
+        with pytest.raises(errors.NotFound):
+            registry.put_obligations("case-1", [make_obligation(clause_id="CIR-2027-03/9.9")])
+
+    def test_conflicting_obligation_with_the_same_id_is_rejected(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation()])
+        registry.put_obligations("case-1", [make_obligation()])  # identical: idempotent
+        other = "shall report all cash deposits of INR 1,000,000"
+        with pytest.raises(errors.Conflict):
+            registry.put_obligations("case-1", [make_obligation(span_text=other, span_hash=span_hash(other))])
+
+    # -- rule versions: immutable (invariant 6) --
+    def test_put_rule_version_returns_a_ref_bound_to_the_rule_hash(self, registry):
+        ref = registry.put_rule_version(make_rule(), "case-1", "agent")
+        assert ref == RuleRef(rule_id="AML-CTR-001", version=3, rule_hash=rule_hash(make_rule()))
+        assert registry.get_rule_version(ref)["id"] == "AML-CTR-001"
+
+    def test_same_content_is_idempotent_even_if_only_status_changes(self, registry):
+        a = registry.put_rule_version(make_rule(), "case-1", "agent")
+        b = registry.put_rule_version(make_rule(), "case-1", "agent")
+        c = registry.put_rule_version(make_rule(status="approved"), "case-1", "agent")  # status is not hashed
+        assert a == b == c
+        assert registry.get_rule_version(a)["status"] == "draft"  # the stored version never changed
+
+    def test_changed_content_under_the_same_version_is_a_conflict(self, registry):
+        registry.put_rule_version(make_rule(), "case-1", "agent")
+        changed = make_rule(when="txn.type == 'cash_withdrawal'")
+        with pytest.raises(errors.Conflict):
+            registry.put_rule_version(changed, "case-1", "agent")
+
+    def test_a_new_version_is_a_new_immutable_row(self, registry):
+        v3 = registry.put_rule_version(make_rule(), "case-1", "agent")
+        v4 = registry.put_rule_version(make_rule(version=4, when="txn.type == 'cash_withdrawal'"), "case-1", "agent")
+        assert v4.version == 4 and v4.rule_hash != v3.rule_hash
+        assert registry.get_rule_version(v3)["when"] == "txn.type == 'cash_deposit'"
+
+    def test_invalid_rule_is_a_schema_failure(self, registry):
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_rule_version(make_rule(when="this is not ((valid"), "case-1", "agent")
+        with pytest.raises(errors.SchemaFailure):
+            registry.put_rule_version({"id": "x"}, "case-1", "agent")
+
+    def test_returned_rules_are_copies(self, registry):
+        ref = registry.put_rule_version(make_rule(), "case-1", "agent")
+        got = registry.get_rule_version(ref)
+        got["when"] = "tampered"
+        assert registry.get_rule_version(ref)["when"] == "txn.type == 'cash_deposit'"
+
+    def test_get_rule_version_unknown_and_wrong_hash(self, registry):
+        ref = registry.put_rule_version(make_rule(), "case-1", "agent")
+        with pytest.raises(errors.NotFound):
+            registry.get_rule_version(RuleRef(rule_id="AML-CTR-001", version=9, rule_hash=ref.rule_hash))
+        with pytest.raises(errors.Conflict):
+            registry.get_rule_version(RuleRef(rule_id="AML-CTR-001", version=3, rule_hash=H))
+
+    # -- mappings and labels --
+    def test_mapping_needs_an_existing_obligation(self, registry):
+        with pytest.raises(errors.NotFound):
+            registry.put_mapping("case-1", make_mapping())
+
+    def test_mapping_round_trip_and_label_inherits_the_maximum(self, registry):
+        registry.put_circular(make_circular())
+        registry.put_obligations("case-1", [make_obligation(label=Label.INTERNAL)])
+        mid = registry.put_mapping("case-1", make_mapping(), label=Label.PUBLIC)
+        assert registry.get_mappings([mid])[0].verdict == "PARTIAL"
+        assert registry.label_of(mid) == Label.INTERNAL  # max(PUBLIC, obligation INTERNAL)
+
+    def test_labels_circular_public_derived_internal(self, registry):
+        ref = self.seed(registry)
+        assert registry.label_of(f"circular:{CIRCULAR_ID}") == Label.PUBLIC
+        assert registry.label_of("rule:AML-CTR-001@3") == Label.INTERNAL
+        assert ref.rule_id == "AML-CTR-001"
+
+    def test_impact_label_never_drops_below_its_rule(self, registry):
+        ref = self.seed(registry)
+        rep = make_impact(ref.rule_hash, label="PUBLIC")
+        registry.put_impact_report(rep, "case-1")
+        assert registry.label_of(rep.id) >= registry.label_of("rule:AML-CTR-001@3")
+
+    def test_labels_can_be_raised_but_never_lowered(self, registry):
+        registry.put_circular(make_circular())
+        registry.set_label(f"circular:{CIRCULAR_ID}", Label.RESTRICTED)
+        assert registry.label_of(f"circular:{CIRCULAR_ID}") == Label.RESTRICTED
+        with pytest.raises(errors.PolicyViolation):
+            registry.set_label(f"circular:{CIRCULAR_ID}", Label.PUBLIC)
+
+    # -- impact reports: invariant 5 --
+    def test_impact_report_needs_its_rule_and_is_pinned(self, registry):
+        with pytest.raises(errors.NotFound):
+            registry.put_impact_report(make_impact(H), "case-1")
+        ref = self.seed(registry)
+        rep = make_impact(ref.rule_hash)
+        assert registry.put_impact_report(rep, "case-1") == rep.id
+        assert registry.put_impact_report(rep, "case-1") == rep.id  # idempotent
+        assert registry.get_impact_report(rep.id) == rep
+        with pytest.raises(errors.Conflict):  # same id, different result: results are pinned
+            registry.put_impact_report(make_impact(ref.rule_hash, fires=26), "case-1")
+
+    # -- approval pack --
+    def test_approval_pack_round_trip_needs_its_rule(self, registry):
+        ref = self.seed(registry)
+        pack = ApprovalPack.model_validate({
+            "id": f"pack:{U3}", "case_id": "case-1", "rule": ref.model_dump(),
+            "lineage": Lineage(rule=ref).model_dump(), "label": "INTERNAL"})
+        assert registry.put_approval_pack(pack) == pack.id
+        assert registry.get_approval_pack(pack.id) == pack
+        ghost = pack.model_copy(update={"id": f"pack:{U1}", "rule": RuleRef(rule_id="X-1", version=1, rule_hash=H)})
+        with pytest.raises(errors.NotFound):
+            registry.put_approval_pack(ghost)
+
+    # -- approvals and deployments: invariants 3 and 4 --
+    def decision(self, ref: RuleRef, approver: str = "checker", decision: str = "approve", **kw) -> Decision:
+        return Decision(approver=approver, decision=decision, rule_hash=kw.get("rule_hash", ref.rule_hash))
+
+    def test_approval_must_be_for_the_exact_rule_hash(self, registry):
+        ref = self.seed(registry)
+        with pytest.raises(errors.Conflict):
+            registry.record_approval("case-1", ref, self.decision(ref, rule_hash=H))
+
+    def test_the_author_cannot_approve_their_own_rule(self, registry):
+        ref = self.seed(registry, author="agent")
+        with pytest.raises(errors.PolicyViolation):
+            registry.record_approval("case-1", ref, self.decision(ref, approver="agent"))
+        registry.record_approval("case-1", ref, self.decision(ref, approver="agent", decision="reject"))  # allowed
+
+    def test_approval_is_idempotent_and_returns_an_approval_id(self, registry):
+        ref = self.seed(registry)
+        a = registry.record_approval("case-1", ref, self.decision(ref))
+        b = registry.record_approval("case-1", ref, self.decision(ref))
+        assert a == b and ids.parse_id(a, kind="approval")
+
+    def test_deployment_needs_an_approve_for_the_same_hash(self, registry):
+        ref = self.seed(registry)
+        receipt = Receipt(engine="sandbox", artifact_id="art-1", rule_hash=ref.rule_hash, published_at=NOW,
+                          status="PUBLISHED")
+        with pytest.raises(errors.NotFound):
+            registry.record_deployment("case-1", receipt, f"approval:{U3}")
+        rejected = registry.record_approval("case-1", ref, self.decision(ref, decision="reject"))
+        with pytest.raises(errors.ApprovalInvalid):
+            registry.record_deployment("case-1", receipt, rejected)
+        approved = registry.record_approval("case-1", ref, self.decision(ref))
+        wrong = receipt.model_copy(update={"rule_hash": H})
+        with pytest.raises(errors.ApprovalInvalid):
+            registry.record_deployment("case-1", wrong, approved)
+        did = registry.record_deployment("case-1", receipt, approved)
+        assert ids.parse_id(did, kind="deployment")
+
+    # -- lineage: invariant 3 --
+    def test_lineage_query_clause_to_deployment(self, registry):
+        ref = self.seed(registry)
+        mid = registry.put_mapping("case-1", make_mapping())
+        rep = make_impact(ref.rule_hash)
+        registry.put_impact_report(rep, "case-1")
+        aid = registry.record_approval("case-1", ref, self.decision(ref))
+        did = registry.record_deployment(
+            "case-1", Receipt(engine="sandbox", artifact_id="art-1", rule_hash=ref.rule_hash, published_at=NOW,
+                              status="PUBLISHED"), aid)
+        lin = registry.lineage(ref)
+        assert lin.rule == ref
+        assert lin.clauses == [f"clause:{CLAUSE_ID}"]
+        assert lin.obligations == ["obligation:OBL-0142"]
+        assert lin.policy_clause_ids == ["POL-AML-7/2"]
+        assert lin.mappings == [mid]
+        assert lin.impacts == [rep.id]
+        assert lin.approvals == [aid]
+        assert lin.deployments == [did]
+
+    def test_lineage_before_any_approval_is_partial_not_an_error(self, registry):
+        ref = self.seed(registry)
+        lin = registry.lineage(ref)
+        assert lin.approvals == [] and lin.deployments == [] and lin.obligations == ["obligation:OBL-0142"]
+
+    def test_lineage_for_an_unknown_rule_is_not_found(self, registry):
+        with pytest.raises(errors.NotFound):
+            registry.lineage(RuleRef(rule_id="X-1", version=1, rule_hash=H))
+
+    def test_lineage_ignores_other_versions(self, registry):
+        v3 = self.seed(registry)
+        v4 = registry.put_rule_version(make_rule(version=4, when="txn.type == 'cash_withdrawal'"), "case-1", "agent")
+        registry.put_impact_report(make_impact(v3.rule_hash), "case-1")
+        assert registry.lineage(v4).impacts == []
