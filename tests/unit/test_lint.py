@@ -356,3 +356,30 @@ def test_duplicate_detection_ignores_formatting_of_the_aggregate():
     a = comp("txn.amount > 5", agg=agg(3, ["customer_id", "txn.channel"]))
     b = comp("txn.amount > 5", rid="AML-CTR-002", agg=agg("3.00", ["txn.channel", "customer_id"]))
     assert DUPLICATE_RULE in codes(lint_against(a, [b]))
+
+
+# ---- review (dsl-semantics, third re-check): no claim in a gap no contract-valid value can fill -------------------
+def _grid_records():
+    from itertools import product
+
+    from tests.helpers import rec
+    return [rec(i, "2027-03-01T10:00:00", amount=None if x is None else f"{x / 100:.2f}", account__age_days=g)
+            for i, (x, g) in enumerate(product([None, *range(400, 800)], [None, *range(12)]))]
+
+
+@pytest.mark.parametrize("a_when,b_when", [
+    ("txn.amount == 5.001", "txn.amount > 5"),
+    ("account.age_days in [5.5]", "account.age_days > 5"),
+    ("account.age_days between 5 and 6 && account.age_days != 5 && account.age_days != 6", "account.age_days >= 0"),
+])
+def test_no_overlap_when_one_side_holds_no_representable_value(a_when, b_when):
+    from services.rules.diff import find_conflicts
+    from tests.helpers import fires
+    a = make_rule(id="A-1", when=a_when, aggregate=None, scope={}, action=act("CTR", "high"))
+    b = make_rule(id="B-1", when=b_when, aggregate=None, scope={}, action=act("CTR", "low"))
+    recs = _grid_records()
+    fa, fb = fires(a, recs), fires(b, recs)
+    assert not any(fa[k] and fb[k] for k in fa)  # both evaluators: they never fire together
+    assert OVERLAP not in codes(lint_against(validate_rule(a), [validate_rule(b)]))
+    assert not any(str(c).startswith("SEVERITY_MISMATCH") or "SEVERITY_MISMATCH" in repr(c)
+                   for c in find_conflicts(validate_rule(a), [validate_rule(b)]))

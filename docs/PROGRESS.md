@@ -495,6 +495,15 @@ Reviews of `d83de55...HEAD`:
   caveat that the last fixes (the guardian's must-fix, the single read, the sandboxed DuckDB, the metadata checks) have
   tests and mutations but no second review. Not tagged: the owner decides on `phase-2-done`.
 
+### P2 gate third re-check by dsl-semantics (2026-12-10, on `ffa2866`): BLOCK, fixed
+B1-B5 confirmed fixed, no evaluator bug, fuzz 0. New bugs, both about scale (amounts have 2 decimals, `age_days` is an
+integer): L1 `_no_representable_value` ignored `==`/`in` sets and `!=` covering every grid value, so OVERLAP and
+SEVERITY_MISMATCH were claimed where no contract-valid record fires both; D1 the diff called "region_subset unsure"
+proof of "strictly MORE/FEWER rows". Fixed (lint: finite sets and excluded grid values; diff: wording now "MORE rows or
+an unchanged set"), with 4 tests that run both evaluators on 4,812 grid records and 1 new lint mutation (lint 21/21,
+diff 23/23). Left as sound-but-incomplete: amount == 5.001 and age_days in [5.5] are not reported UNREACHABLE; wording
+W1 (aggregate rule with narrower scope says only "FEWER rows"). Not re-reviewed a fourth time.
+
 ### P2 gate re-reviews (2026-12-10, after `7707ea6`)
 - CI run 48546322004 on `7707ea6`: `fast`, `differential`, `supply-chain` and `database` all success. The `database`
   job ran on GitHub for the first time and passed.

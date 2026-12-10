@@ -19,6 +19,9 @@ TESTS = ["tests/unit/test_lint.py"]
 
 # (file, old text, new text, what the weakening does)
 MUTATIONS = [
+    (L, "if m is not None:  # a finite set: is any member on the field's grid?\n        return not any(",
+        "if False:\n        return not any(",
+        "an overlap is claimed for a literal the field can never hold (amount == 5.001)"),
     (L, "if self.lo is not None and (v < self.lo or (v == self.lo and not self.lo_inc)):\n            return False\n        if self.hi is not None and (v > self.hi or (v == self.hi and not self.hi_inc)):\n            return False\n        return (self.eq",
      "if self.lo is not None and v < self.lo:\n            return False\n        if self.hi is not None and v > self.hi:\n            return False\n        return (self.eq",
      "an exclusive bound admits its own value"),

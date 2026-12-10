@@ -50,9 +50,9 @@ def _rows_sentence(a: CompiledRule, b: CompiledRule) -> str | None:
     # `region_of` covers scope and `when` only; the effective period also decides which rows fire, so a direction
     # is claimed only where the period moves the same way (or did not move)
     if ab and _period_within(ea, eb):
-        return "it now looks at MORE rows: everything the old rule looked at, and more"
+        return "it now looks at MORE rows or an unchanged set: everything the old rule looked at, possibly more"
     if ba and _period_within(eb, ea):
-        return "it now looks at FEWER rows: a subset of what the old rule looked at"
+        return "it now looks at FEWER rows or an unchanged set: at most what the old rule looked at"
     if ab or ba:
         return ("the rows it looks at and the effective period changed together: "
                 "the rows cannot be compared automatically")

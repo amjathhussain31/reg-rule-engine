@@ -288,3 +288,21 @@ def test_a_period_that_agrees_with_the_rows_keeps_the_direction_claim():
     new = make_rule(aggregate=None, when="txn.amount > 50", effective={"from": "2027-01-01"})  # wider both ways
     assert "MORE rows" in semantic_summary(validate_rule(old), validate_rule(new))
     assert "FEWER rows" in semantic_summary(validate_rule(new), validate_rule(old))
+
+
+@pytest.mark.parametrize("old_w,new_w", [
+    ("account.age_days in [6]", "account.age_days > 5 && account.age_days < 7"),
+    ("1 == 2", "account.age_days > 5 && account.age_days < 6"),
+    ("txn.amount > 5 && txn.amount < 4", "txn.amount == 5.001"),
+])
+def test_no_strict_rows_claim_when_the_rows_are_equal_on_contract_data(old_w, new_w):
+    """Review D1: 'unsure' is not proof of 'strictly more'; the wording must allow equal sets."""
+    from itertools import product
+    o = make_rule(aggregate=None, when=old_w, scope={})
+    n = make_rule(aggregate=None, when=new_w, scope={})
+    recs = [rec(i, "2027-03-01T10:00:00", amount=None if x is None else f"{x / 100:.2f}", account__age_days=g)
+            for i, (x, g) in enumerate(product([None, *range(400, 800)], [None, *range(12)]))]
+    assert fires(o, recs) == fires(n, recs)
+    for x, y in ((o, n), (n, o)):
+        s = semantic_summary(validate_rule(x), validate_rule(y))
+        assert "and more" not in s and "a subset of" not in s and "strictly" not in s, s

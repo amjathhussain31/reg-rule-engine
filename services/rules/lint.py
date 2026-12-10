@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from decimal import ROUND_CEILING, Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 
 from services.contracts.models import Diagnostic
 
@@ -241,15 +241,27 @@ _SCALE = {"account.age_days": 0, "txn.amount": 2}  # digits after the point the 
 
 
 def _no_representable_value(name: str, d: Dom) -> bool:
-    """True when the interval holds no value the field can take (e.g. age_days > 5 and age_days < 6)."""
+    """True when no value the field can take satisfies the domain (e.g. age_days > 5 and age_days < 6,
+    amount == 5.001, or every grid value of an interval excluded by `!=`)."""
     scale = _SCALE.get(name)
-    if scale is None or d.lo is None or d.hi is None or d.eq is not None:
+    if scale is None:
         return False
     step = Decimal(1).scaleb(-scale)
+    m = d.members()
+    if m is not None:  # a finite set: is any member on the field's grid?
+        return not any(Decimal(v) == Decimal(v).quantize(step) for v in m)
+    if d.lo is None or d.hi is None:
+        return False
     first = (d.lo / step).to_integral_value(rounding=ROUND_CEILING) * step
     if first == d.lo and not d.lo_inc:
         first += step
-    return first > d.hi or (first == d.hi and not d.hi_inc)
+    last = (d.hi / step).to_integral_value(rounding=ROUND_FLOOR) * step
+    if last == d.hi and not d.hi_inc:
+        last -= step
+    if first > last:
+        return True
+    n = int((last - first) / step) + 1
+    return n <= len(d.ne) and all(first + k * step in d.ne for k in range(n))
 
 
 def intersect(a: Region, b: Region) -> Region:
