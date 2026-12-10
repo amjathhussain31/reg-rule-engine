@@ -6,9 +6,13 @@ Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
 - **Phase:** P1 nearly done (P1.1, P1.2, P1.4, P1.5 ticked; P1.3 core built, see its line). P2 built, gate not closed.
-- **Session 2026-12-10 (autonomous), done:** P1.4, P1.5, the dsl-semantics third re-check fixes, P3.2, P3.3, P3.6; tag rule
-  changed (tags are recorded, never pushed). CI runs for `9b23fca`, `dd2e0b9`, `7a849a0` were `in_progress` at the end:
-  CHECK THEM FIRST. Earlier `database` runs hit the 30 min limit in the schema mutation step (fixed in `7a849a0`, see "CI note").
+- **Session 2026-12-10 (autonomous), done:** P1.3 closed (migration 0006), P1.4, P1.5, P3.2-P3.4, P3.6, P4.2, migration 0007
+  (guardian M1), security fixes M1/L1/L3. CI: `b7acd7e` green; `29bed62` red (ruff whitespace, fixed in `b7acd7e`); runs for
+  `f425377`, `2134a06`, `8a9d127` were `in_progress` at the end: CHECK THEM FIRST. Both reviewers (guardian BLOCK->fixed,
+  security PASS) are recorded at the end of Notes with their still-open items.
+- **Next, no owner needed:** P4.3 (hidden-text flags, cross references; `ParseResult.hidden_text` already carries the HTML
+  hidden text), P3 mutation tests for P3.3/P3.6, the open review items (separate DB login roles per service before P6, S1 audit
+  wrapper), P6.5, P7.1. The P1 gate needs the owner to run `/gate-review`.
 - **Blocked on the owner (cannot be done autonomously):**
   1. Tags: `git push origin phase-0-done` and `phase-2-done` are refused by the sandbox proxy (HTTP 403 on tag refs), so
      no phase tag could be pushed from the web VM. `phase-0-done` exists locally only in a dead VM; recreate with
