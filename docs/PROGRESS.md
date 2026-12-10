@@ -110,7 +110,11 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   (includes 58 `tests/db`); `python tools/mutation_check_schema.py` -> `39/39 caught`. The CI `database` job is NOT RUN
   (needs a push). Guardian reviews 1 to 3 BLOCK, all findings fixed with tests; NO re-review of the final state.
   Open items for P1.3 and the owner: see "P1.2 notes".
-- [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
+- [x] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
+  **Closed 2026-12-10 with the privilege separation:** migration 0006 + `role=` on the registry and audit log; the ICD-1 suite also runs as
+  `regengine_runtime` (`pytest tests/contracts` 243 passed), `tests/db/test_privileges.py` 28 passed, `python
+  tools/mutation_check_privileges.py` 11/11 caught. DEPLOYMENT STEP (owner): provision `regengine_runtime` (NOLOGIN) and a LOGIN user
+  IN ROLE it BEFORE running migrations; point services at that user. Remaining open items below are recorded, not blockers.
   **Step 1 done (2026-12-10, not the task):** protocol + fake + ICD-1 suite now have `put_case`/`get_case` (rules,
   mappings and impact reports need an existing case, as the Postgres foreign keys do), `list_rules(rule_id, status,
   queue)`, and duplicate clause ids in one circular are refused; `LocalRuleService` reads the latest version of every

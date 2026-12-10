@@ -18,9 +18,14 @@ _LOCK = "SELECT pg_advisory_xact_lock(hashtextextended(current_schema() || '|aud
 
 
 class PostgresAuditLog:
-    def __init__(self, conninfo: str, *, schema: str | None = None, max_size: int = 2) -> None:
+    def __init__(self, conninfo: str, *, schema: str | None = None, max_size: int = 2,
+                 role: str | None = None) -> None:
         conninfo = _plain_conninfo(conninfo)
         options = ["-cstatement_timeout=30000", "-clock_timeout=10000", "-cidle_in_transaction_session_timeout=60000"]
+        if role is not None:
+            if not _SCHEMA_NAME.match(role):
+                raise ValueError("invalid role name")
+            options.append(f"-crole={role}")
         if schema is not None:
             if not _SCHEMA_NAME.match(schema):
                 raise ValueError("invalid schema name")

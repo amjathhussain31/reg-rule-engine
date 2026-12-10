@@ -84,10 +84,15 @@ def _plain_conninfo(url: str) -> str:
 
 class PostgresRegistry:
     def __init__(self, conninfo: str, *, schema: str | None = None, max_size: int = 4,
-                 statement_timeout_ms: int = 30_000, lock_timeout_ms: int = 10_000) -> None:
+                 statement_timeout_ms: int = 30_000, lock_timeout_ms: int = 10_000,
+                 role: str | None = None) -> None:
         conninfo = _plain_conninfo(conninfo)
         options = [f"-cstatement_timeout={int(statement_timeout_ms)}", f"-clock_timeout={int(lock_timeout_ms)}",
                    "-cidle_in_transaction_session_timeout=60000"]
+        if role is not None:  # SET ROLE for the whole session: used to prove the services work with least privilege
+            if not _SCHEMA_NAME.match(role):
+                raise ValueError("invalid role name")
+            options.append(f"-crole={role}")
         if schema is not None:
             if not _SCHEMA_NAME.match(schema):
                 raise ValueError("invalid schema name")

@@ -63,6 +63,10 @@ def schema(pg_url, monkeypatch):
         have_vector = admin.execute("SELECT 1 FROM pg_extension WHERE extname = 'vector'").fetchone()
         if not have_vector:
             _unavailable("extension 'vector' is not installed in this database (created by provisioning, ADR 0003)")
+        # the runtime role is created by provisioning, never by a migration (migration 0006 only grants to it)
+        admin.execute("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'regengine_runtime') THEN "
+                      "CREATE ROLE regengine_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS; "
+                      "END IF; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
         admin.execute(f'CREATE SCHEMA "{name}"')
         monkeypatch.setenv("DATABASE_URL", os.environ["DATABASE_URL"])
         monkeypatch.setenv("REGENGINE_SCHEMA", name)

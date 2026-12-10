@@ -179,3 +179,29 @@ internal and restricted data are refused without a provider call. Key checked by
    only data that may go out is data that is already public.
 2. Why did the first live run fail with "Event loop is closed"? The adapter's async HTTP client belongs to one event
    loop, and the test client created a new loop per call; keeping the client open in a `with` block shares one loop.
+
+## P1.3 (last part) Least-privilege runtime role (2026-12-10)
+**What and why.** The database blocks UPDATE, DELETE and TRUNCATE on the lineage and audit tables with triggers. But the
+table OWNER can switch triggers off (`ALTER TABLE ... DISABLE TRIGGER`), and so could the services, because they connected
+as the owner. That made every read-time hash check the only real guard (invariants 3, 5, 6). Now the services can connect
+as `regengine_runtime`, a role that owns nothing and may only SELECT and INSERT (plus raising labels and the
+`business_unit` column).
+**Alternatives.** (a) Row-level security: protects rows, not the triggers. (b) Revoke from the owner: owners cannot be
+stopped; the fix is not to use the owner at run time. (c) Create the role inside the migration: needs superuser-level
+rights and would hide a deployment step; chosen instead: provisioning creates the role (like the `vector` extension),
+migration 0006 only grants to it.
+**Plan and result.** `migrations/versions/0006_runtime_privileges.py`; `role=` option on `PostgresRegistry` and
+`PostgresAuditLog` (`SET ROLE` for the session). Proof: the WHOLE ICD-1 contract suite now also runs as the runtime role
+(243 tests pass), 28 privilege tests (cannot update, delete, truncate, disable or drop triggers, replace the trigger
+function, create objects, set `session_replication_role`, reset sequences, read `alembic_version`; a GRANT by it does
+nothing; every table must be readable and insertable and nothing beyond), the audit chain verifies as that role, and
+`tools/mutation_check_privileges.py` caught 11 of 11 weakenings.
+**Limits.** CI and this VM connect as a superuser and then `SET ROLE`; a real deployment must connect the services with a
+LOGIN user that is a member of `regengine_runtime` and has no other rights. If the role does not exist when the
+migration runs, nothing is granted (NOTICE only): provisioning must create it first. A new table needs an explicit grant
+in its migration; a test fails otherwise.
+**Teach-back.**
+1. Why not simply make the triggers stronger? A trigger belongs to the table; its owner can disable it. Only taking the
+   owner's rights away from the running service closes that door.
+2. Why run the whole contract suite as the runtime role? A role that is too weak breaks the service, and a role that is
+   too strong is caught by the privilege tests: the two together show "exactly enough".
