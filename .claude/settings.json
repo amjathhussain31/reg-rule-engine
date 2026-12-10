@@ -8,7 +8,9 @@
       "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)",
       "Bash(git branch *)", "Bash(git add *)", "Bash(git commit *)", "Bash(git switch *)",
       "Bash(git worktree *)", "Bash(docker compose ps *)", "Bash(docker compose logs *)",
-      "Bash(git push origin HEAD:main)"
+      "Bash(git push origin HEAD:main)", "Bash(git push origin phase-*-done)",
+      "Bash(git tag phase-*-done)", "Bash(git tag phase-*-done *)",
+      "Bash(git pull --rebase origin main)", "Bash(git fetch origin main)"
     ],
     "ask": [
       "Bash(docker compose up *)", "Bash(docker compose down *)",
@@ -22,6 +24,8 @@
       "Bash(git push *--delete*)", "Bash(git push -d*)", "Bash(git push * -d*)",
       "Bash(git push :**)", "Bash(git push * :**)", "Bash(git push +*)", "Bash(git push * +*)",
       "Bash(git diff *--output*)", "Bash(git log *--output*)", "Bash(git show *--output*)",
+      "Bash(git tag -d*)", "Bash(git tag * -d*)", "Bash(git tag *--delete*)",
+      "Bash(git tag -f*)", "Bash(git tag * -f*)", "Bash(git tag *--force*)",
       "Bash(rm -rf *)", "Bash(curl * | sh)", "Bash(curl * | bash)"
     ]
   },

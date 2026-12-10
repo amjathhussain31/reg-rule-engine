@@ -8,9 +8,12 @@ claude.ai/code instead. Rules for Claude live in `CLAUDE.md`; this file explains
 - Each session runs in a **cloud VM** that is created fresh, with this repo cloned on a `claude/...` branch.
   When the session ends (or sits idle), the VM is thrown away. **Only what is pushed survives.**
 - Nothing from your own computer is there: no `.venv`, no Docker daemon of yours, no `.env`.
-- Claude commits on the session branch (`claude/...`). At the end of a session it pushes straight to `main` with
-  `git push origin HEAD:main` (fast-forward only, never force). The branch itself is not pushed. There is no PR.
-- `.claude/settings.json` allows exactly one push command, `git push origin HEAD:main`; anything else prompts you.
+- Claude commits on the session branch (`claude/...`) and, in autonomous mode (since 2026-12-10), pushes straight to
+  `main` after every task with `git push origin HEAD:main` (fast-forward only, never force). The branch itself is not
+  pushed. There is no PR. The environment's own Stop hook nags about unpushed commits on the session branch; that
+  message is not a reason to push the branch.
+- `.claude/settings.json` allows two kinds of push, `git push origin HEAD:main` and `git push origin phase-*-done`
+  (phase tags); anything else prompts you.
   Denied outright: force flags in any position, `--delete`/`-d`, `:refspec`, `+refspec`, `--all`, `--mirror`, and
   `git diff|log|show --output=` (it could overwrite a guarded file). These are text patterns, not a wall: for
   example `git -C . push ...` only prompts. Tested with `--dry-run` probes through the real permission check.
@@ -19,20 +22,33 @@ claude.ai/code instead. Rules for Claude live in `CLAUDE.md`; this file explains
 - Hooks (`.claude/hooks/`) and the file guard are written for terminal use. Whether they all fire in a web
   session has not been confirmed. Do not rely on them alone; read the test output yourself.
 
-## 2. The loop for every task
+## 2. The loop for every task (autonomous mode)
 
-1. **Explain.** Claude says what it is building, why, and what alternatives it considered. Ask until it makes sense.
-2. **Plan.** Claude shows files, interfaces and the tests that will prove it. You approve or correct. Nothing is
-   edited before this.
-3. **Build.** Tests first, then code, in small steps with `make test-fast` after each.
-4. **Prove.** `/verify` (tests, lint, schema drift, compose lint). Claude shows the real output and says "not run"
-   for anything it could not run.
-5. **Handoff.** `/handoff` updates `docs/PROGRESS.md` so it travels in the same push as the work.
-6. **Push to `main`.** Only if tests and lint are green. If they are not, Claude stops and tells you why.
-7. **Review afterwards.** Because there is no PR, your review is: open the commit on GitHub, read the diff, and
-   check that CI went green. If something is wrong, ask Claude to fix it forward or use `git revert`.
-8. **Teach-back.** Claude asks you 3 questions about what was built. Answer them; that is how you check you
-   understood.
+Claude does not wait for "go" or "push". It works through the unticked tasks in `docs/PROGRESS.md` in order.
+
+1. **Explain and plan.** Claude writes the why, the alternatives and the plan into `docs/LEARNING.md` in plain words.
+   Read it afterwards; if you disagree, say so and Claude fixes forward.
+2. **Build.** Tests first, then code, in small steps with `make test-fast` after each.
+3. **Prove.** `/verify` (tests, lint, schema drift, compose lint) and the review agents. Claude shows the real output
+   and says "not run" for anything it could not run.
+4. **Handoff.** `/handoff` updates `docs/PROGRESS.md` so it travels in the same push as the work. `docs/LEARNING.md`
+   gets 2 teach-back questions with answers.
+5. **Push to `main`, automatically.** Only if `make test-fast` and `ruff check .` pass in the same turn. If they fail
+   Claude fixes them; after 3 failed attempts at one problem it stops and asks you. If `main` moved, Claude runs
+   `git pull --rebase origin main`, reruns the tests and pushes again.
+6. **Check CI.** A red run is the next task. Your review is afterwards: read the commits, the CI runs and
+   `docs/LEARNING.md`. Fix forward, or `git revert`.
+7. **End of a phase.** `/gate-review`. GO: Claude tags `phase-N-done` and pushes the tag. NO-GO: it fixes what the
+   review found, or stops and asks if that needs your decision.
+8. **Small decisions** are made by Claude and written to `docs/PROGRESS.md` with the reason.
+
+**Claude stops and asks you only for:** guarded invariant files, a new dependency or non-permissive licence, an
+architecture decision or change to D1-D10 / ADR 0001-0003, a High or Critical security finding, secrets, real bank
+data or circulars, paid services or GitHub settings, anything irreversible or a test it would have to weaken, a gate
+that fails twice for the same reason, and 3 failed attempts at one problem.
+
+When the context is nearly full Claude runs `/handoff` and tells you to start a new session with
+"Continue from docs/PROGRESS.md in autonomous mode."
 
 ## 3. Two sessions at once
 
@@ -43,8 +59,8 @@ You can run two web sessions side by side on different phases. Each gets its own
 - Start each session from the latest `main`.
 - Hot spots that both sessions touch: `docs/PROGRESS.md` (every handoff edits it) and generated `schemas/`.
 - The session that pushes second will find `main` has moved and its push is refused (force-push is denied, on
-  purpose). Claude should then fetch, merge `main` into its branch, resolve conflicts, rerun `make test-fast`, and
-  push again. Do not tell it to force-push.
+  purpose). Claude then runs `git pull --rebase origin main`, resolves conflicts, reruns `make test-fast` and
+  pushes again. Do not tell it to force-push.
 - More than two sessions at once costs more in conflict fixing than it saves.
 
 ## 4. What the VM probably cannot do
@@ -78,10 +94,10 @@ Never put a secret in the repo, in a chat message, in `.env.example`, or in a co
 - A new session picks up changes to the environment settings; a running one may not.
 - You type secrets into the settings page yourself. Claude never asks you to paste one into chat.
 
-## 6. Pushing straight to `main`: what you give up
+## 6. Pushing straight to `main`, automatically: what you give up
 
-Pushing to `main` with no PR means no second look before code lands. Mitigations in this repo: tests and lint
-must pass first, `invariant-guardian` reviews the diff before the push, CI runs on every push, and nothing here
+Pushing to `main` with no PR and no approval step means no second look before code lands. Mitigations in this repo: tests and lint
+must pass first (same turn), `invariant-guardian` reviews the diff before the push, CI runs on every push, and nothing here
 deploys on push. The owner's GitHub ruleset on `main` blocks deletion and force-pushes (it still allows
 direct pushes; Claude cannot read it to confirm). The CI workflow's first run (2026-12-09) failed at `pip install` and was fixed; after every push, read
 the CI run.
