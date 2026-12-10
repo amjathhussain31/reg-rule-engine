@@ -70,7 +70,11 @@ Evidence rule: a task is ticked only with the command that proved it.
   the way in; audit keys unbounded). Review 3: BLOCK (a second circular could take over a clause id; a pack could
   list another rule's impacts or a different case; audit guard rejected the spec's own `tokens` field). All fixed
   with tests. Review 4: PASS (no must-fix).
-- [ ] P1.2 PostgreSQL schema + Alembic migrations for section 12 tables
+- [x] P1.2 PostgreSQL schema + Alembic migrations for section 12 tables
+  Evidence (2026-12-10, web VM, Postgres 16 + pgvector native): `DATABASE_URL=... make test` -> `490 passed in 192.94s`
+  (includes 58 `tests/db`); `python tools/mutation_check_schema.py` -> `39/39 caught`. The CI `database` job is NOT RUN
+  (needs a push). Guardian reviews 1 to 3 BLOCK, all findings fixed with tests; NO re-review of the final state.
+  Open items for P1.3 and the owner: see "P1.2 notes".
 - [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
 - [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
 - [ ] P1.5 Hash-chained audit log + verifier
@@ -79,9 +83,15 @@ Evidence rule: a task is ticked only with the command that proved it.
 ### P2 DSL completion, backtest and impact (spec 6, 5.4)
 - [ ] P2.1 Linter: overlap, shadowing, unreachable, unbounded window (positive and negative tests)
 - [ ] P2.2 `RuleService.diff` and conflict analysis against existing rules
-- [ ] P2.3 Snapshot store: Parquet, masking, snapshot hash
-- [ ] P2.4 Backtest service: `ImpactReport` with delta vs current rule, segments, masked samples, result hash
-- [ ] P2.5 Guardrail flags and `UNBACKTESTABLE` from `required_fields`
+- [x] P2.3 Snapshot store: Parquet, masking, snapshot hash
+  Evidence (2026-12-10): `tests/unit/test_snapshot_store.py` in `make test` -> 490 passed; `python
+  tools/mutation_check_backtest.py` -> `42/42 caught` (covers P2.3 to P2.5).
+- [x] P2.4 Backtest service: `ImpactReport` with delta vs current rule, segments, masked samples, result hash
+  Evidence (2026-12-10): `tests/unit/test_backtest.py` in `make test` (490 passed); `make fuzz SEED=11` -> DISAGREEMENTS: 0.
+- [x] P2.5 Guardrail flags and `UNBACKTESTABLE` from `required_fields`
+  Evidence (2026-12-10): `tests/unit/test_guardrails.py` in `make test` (490 passed); mutation check 42/42.
+  Guardian review of P2.3 to P2.5: BLOCK, all findings fixed with tests; fixes NOT re-reviewed. P2.1 and P2.2 are
+  still open, so the P2 gate is not met.
 - **Gate:** hash-identical reruns; known ground truth on seeded data; fuzz still zero disagreements
 
 ### P3 Model layer, cloud-only (spec 9, ADR 0001) - needs the provider choice
@@ -253,6 +263,61 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
 - Floats: only `MonitorResult.metrics`. Queue names kept as frozen in 27.5 (`agents-gpu` despite ADR 0001).
 - `Clause`, `Circular`, `Obligation`, `Label` stay in `services/registry` and are re-exported, not moved.
 
+### P1.2 notes (2026-12-10)
+- Built: `alembic.ini`, `migrations/` (0001 core lineage, 0002 labels/audit/downstream, 0003 triggers), `tests/db/`
+  (run with `DATABASE_URL=postgresql+psycopg://...`; without it they skip, with `REGENGINE_REQUIRE_DB=1` they fail),
+  `tools/mutation_check_schema.py` (runs on a temp copy), a `database` job in `ci.yml` (NOT RUN until pushed).
+- Decided with the owner: nullable `business_unit` now (RLS in P7.2); self-approval check stays in the registry (P1.3)
+  and OPA (P7.1), not in the database; the `vector` extension is created by provisioning, migrations only check it.
+- Guardian review 1 (BLOCK) found, all fixed with tests: trigger functions read tables through a shadowable
+  `search_path` (a `pg_temp` table fooled the deployment check; now every function pins `pg_catalog, <schema>, pg_temp`);
+  lineage tables (clause, obligation, mapping, rule, policy) were changeable (now immutable; `circular` and
+  `case_record` allow only `business_unit` to change); `artifact_parent` edges could be deleted and labels moved to
+  another artefact; the approval order of ICD-1 could not be stored (new `approval_event` log; a later reject or
+  changes voids an earlier approve until it is recorded again). Also: `deployment.status` is PUBLISHED or ACTIVE only,
+  and a rule version must be in the case of its rule.
+- Guardian review 2 (BLOCK, then fixed): a caller could choose `approval_event.seq` and so forge the decision order
+  (now stamped by a trigger); a concurrent reject could slip past a deployment under READ COMMITTED (now an advisory
+  lock per rule hash and case, tested with two connections); the check now fails closed when an approval has no event.
+- Open, for P1.3 or the owner:
+  1. **Owner decision:** `Registry` has no `put_case`, but `rule`, `mapping`, `impact_report`, `approval_pack` and
+     `approval` have foreign keys to `case_record` (needs `requested_by` and `author`). Either add `put_case(CaseInfo)`
+     to the protocol and the ICD-1 suite, or drop those foreign keys until the workflow creates cases.
+  2. **Privileges:** the triggers stop ordinary UPDATE, DELETE and TRUNCATE. They do NOT stop the table owner or a
+     superuser (`ALTER TABLE ... DISABLE TRIGGER`, redefining `forbid_change()`); today the app role is the owner. Before
+     P6/P7: a migration-owner role and a runtime role with SELECT and INSERT only (plus UPDATE on `artifact_label` and
+     `case_record.business_unit`), no TRUNCATE, no CREATE on the schema, and a test that connects as it. CI's service
+     container user is a superuser, so CI proves nothing about privileges. Audit tamper-evidence stays with P1.5.
+  3. psycopg returns jsonb numbers as `float`: P1.3 must register `json.loads(..., parse_float=Decimal)` and test it;
+     jsonb reorders keys, so re-hash `rule_version.body` on read and compare with `rule_hash` (invariants 5, 6).
+  4. Put-time labels: `artifact_label` holds the current label only; P1.3 must keep the put-time label of a circular,
+     obligation, impact and pack in a column, or ignore the label when comparing for an idempotent re-put.
+  4b. **Isolation and deadlocks:** the deployment trigger refuses any transaction isolation level except READ
+     COMMITTED (a stale snapshot would miss a concurrent reject); the P1.3 Registry must not set another level for
+     deployments. Locks are per (schema, rule hash, case): keep one rule per transaction or retry on `DeadlockDetected`.
+     The owner role can still `setval` the event sequence or disable triggers (privilege item 2).
+  5. `approval` re-recording: the first insert already gets its event from a trigger. Add a hand-made `approval_event`
+     only when `INSERT ... ON CONFLICT DO NOTHING RETURNING approval_id` returns no row, and first check that the
+     stored row equals the incoming one (`ON CONFLICT DO NOTHING` keeps the old row even if `decision` differs; it is
+     safe only because `approval_id` is content-addressed). `seq` and `recorded_at` are stamped by a trigger.
+  6. `impact_report` has no UNIQUE on (rule hash, snapshot hash, engine version): P1.3 decides.
+  7. Invariant 6 needs a live-pointer table per engine (P7.3). The lineage query needs the obligation id of a rule
+     (today in `body->'provenance'`): consider a generated column and an index.
+  8. Once released, pin migration file hashes in a test (forward-only today means only "no downgrade").
+  9. Licences of psycopg-pool, psycopg-binary, Mako, MarkupSafe, typing-extensions are still unverified (LICENSES.md).
+
+### P2.3 to P2.5 notes (2026-12-10)
+- **Owner decision:** non-synthetic snapshots get label RESTRICTED (spec 5.1) and can only be raised, never lowered. The
+  backtest report inherits it. If reports must be shown at a lower label, a declassification rule is needed.
+- Rules that test a masked identifier (`txn.id`, `customer_id`, `account_id`) are `Unbacktestable`: masking would
+  silently change the answer.
+- DuckDB result is cross-checked by the Python evaluator up to 50,000 records; above that the report carries
+  `NOT_CROSS_CHECKED` (inside the result hash).
+- Guardrail thresholds (volume more than 3x baseline, segment more than 2x share with at least 50 records) are [A]
+  assumptions to confirm with the owner. They are pinned into the engine version.
+- `meta.json` carries a `meta_hash` that detects edits, not a forger who recomputes it; `load()` re-verifies schema,
+  row count and content hash every time. Not done: `backtest.refused` audit action (action list is fixed), per-segment delta.
+
 ### P0 gate re-review (2026-12-10): GO (with waiver)
 | Gate item | Result | Evidence |
 |---|---|---|
@@ -302,6 +367,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-10 | P1.2, P2.3 to P2.5 | `make test` 490 passed (DB on); schema mutations 39/39, backtest mutations 42/42; fuzz seed 11: 0 disagreements; ruff, schemas, compose lint ok. CI not run. Committed, not pushed. |
 | 2026-12-10 | P1.1 contracts | `make test-fast` 363 passed, ruff clean, schemas current (also under pydantic 2.13.5); mutation check 28/28 caught. Guardian reviews 1, 2 and 3 BLOCK (all findings fixed with tests); review 4 PASS, no must-fix, 6 smaller items recorded in Notes. |
 | 2026-12-10 | P0 gate re-review, MinIO decision, Postgres plan | GO with the P0.4 waiver; 148 tests (145 + 3 workflow), CI green on `232f197`. ADR 0002 drafted (Proposed). Postgres 16 + `postgresql-16-pgvector` 0.6.0 installed and tested natively in the VM. Nothing pushed. |
 | 2026-12-09 | Web workflow adaptation (docs) | `44a01b4`: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. On `main` since `0767262`. |
