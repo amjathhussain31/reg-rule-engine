@@ -69,7 +69,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   Review 2: BLOCK (labels only floored at insert time so a later raise did not cascade; objects not re-validated on
   the way in; audit keys unbounded). Review 3: BLOCK (a second circular could take over a clause id; a pack could
   list another rule's impacts or a different case; audit guard rejected the spec's own `tokens` field). All fixed
-  with tests. Review 4: see the session log.
+  with tests. Review 4: PASS (no must-fix).
 - [ ] P1.2 PostgreSQL schema + Alembic migrations for section 12 tables
 - [ ] P1.3 Postgres `Registry` (put/get, immutable rule versions, lineage query)
 - [ ] P1.4 Postgres label store wired into the gateway (replaces in-memory)
@@ -227,6 +227,18 @@ Reviews of the whole phase diff (`97c8fc8` to working tree). Neither reviewer co
   floats: apply the no-float walker in P5.2; (c) confusable-character author names (Cyrillic `а`) pass the
   self-approval check: the real control is comparing stable subject ids in the token and OPA (P6.4/P7.1); (d) the
   real registry's label query (P1.3, a recursive CTE) needs the same cycle guard the fake has.
+- Open items from review 4 (PASS, none breaks an invariant through the public API), to do with P1.3 or earlier:
+  (1) `put_approval_pack` checks the pack lineage's `rule` and `impacts` only; require every id in `pack.lineage`
+  (clauses, obligations, approvals, deployments) to appear in `registry.lineage(pack.rule)`; (2) duplicate clause ids
+  inside ONE circular are accepted by the fake but Postgres will reject them (primary key): reject them in the fake and
+  add a suite test; also reject raw clause ids that start with `clause:`; (3) audit keys: lower-case compound secret
+  names (`privkey`, `hmackey`, `sshkey`, `masterkey`, `passwd`, `pwd`, `jwt`, `cookie`, `otp`) still pass: reject any
+  key ending in `key` unless it is a known reference, and add those names to the strong parts; (4) the `*_tokens` int
+  exemption runs before the secret check (`secret_tokens: 999` passes) and ints are unbounded: check secrets first
+  and cap ints below 2**63; (5) `Decimal("-0")` passes `Unit` but serialises to a string the pattern rejects (false
+  `SchemaFailure`), and re-putting an equal-but-differently-written object replaces the stored copy: return early
+  and keep the first, as `put_circular` does; (6) `case_id` on `put_impact_report` is advisory (results pin to the
+  rule hash): say so in the protocol so P1.3 does not invent other semantics.
 - All contract models are `frozen`; `AuditLog.append` re-validates because nested dicts stay mutable. Free-form
   dicts that carry money (`risk_inputs`, `impact_summary`) reject floats. JSON Schemas for Decimal, hash and id
   fields are explicit (string plus pattern), so they no longer change with the pydantic version.
@@ -290,7 +302,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
-| 2026-12-10 | P1.1 contracts | `make test-fast` 363 passed, ruff clean, schemas current (also under pydantic 2.13.5); mutation check 28/28 caught. Guardian reviews 1, 2 and 3 all BLOCK, every finding fixed with tests; review 4 pending when this was written. |
+| 2026-12-10 | P1.1 contracts | `make test-fast` 363 passed, ruff clean, schemas current (also under pydantic 2.13.5); mutation check 28/28 caught. Guardian reviews 1, 2 and 3 BLOCK (all findings fixed with tests); review 4 PASS, no must-fix, 6 smaller items recorded in Notes. |
 | 2026-12-10 | P0 gate re-review, MinIO decision, Postgres plan | GO with the P0.4 waiver; 148 tests (145 + 3 workflow), CI green on `232f197`. ADR 0002 drafted (Proposed). Postgres 16 + `postgresql-16-pgvector` 0.6.0 installed and tested natively in the VM. Nothing pushed. |
 | 2026-12-09 | Web workflow adaptation (docs) | `44a01b4`: `make test-fast` 130 passed, 3 skipped; `ruff check .` clean. On `main` since `0767262`. |
 | 2026-12-09 | P0.3 | Passed: 3 workflow tests ran. First try skipped (proxy 403 on `temporal.download`); host then allowed. |
