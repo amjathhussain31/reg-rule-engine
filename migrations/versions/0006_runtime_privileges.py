@@ -31,9 +31,9 @@ def upgrade() -> None:
             EXECUTE format('REVOKE CREATE ON SCHEMA %I FROM {ROLE}', s);
             EXECUTE format('GRANT USAGE ON SCHEMA %I TO {ROLE}', s);
             EXECUTE format('GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA %I TO {ROLE}', s);
-            EXECUTE format('REVOKE ALL ON %I.alembic_version FROM {ROLE}', s);        
+            EXECUTE format('REVOKE ALL ON %I.alembic_version FROM {ROLE}', s);
             EXECUTE format('GRANT UPDATE (label, updated_at) ON %I.artifact_label TO {ROLE}', s);
             EXECUTE format('GRANT UPDATE (business_unit) ON %I.circular TO {ROLE}', s);
             EXECUTE format('GRANT UPDATE (business_unit) ON %I.case_record TO {ROLE}', s);
-            EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {ROLE}', s); 
+            EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO {ROLE}', s);
         END $$""")
