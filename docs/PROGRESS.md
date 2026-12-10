@@ -42,6 +42,11 @@ Tag pushes are blocked by the web proxy (HTTP 403), so Claude only records them.
   real permission check; `git push --dry-run origin phase-0-done` allowed; ordinary `git log`/`git diff` run.
   The extra tag/fetch/pull allows and the tag-delete denies go beyond the literal request: revert them if unwanted.
 
+## CI note (2026-12-10)
+The `database` job's step `tools/mutation_check_schema.py` ran ALL of `tests/db` per mutation and hit the 30 min limit
+(runs on `9c00e31` and `bad16fd`). It now runs `tests/db/test_schema.py` only: 43/43 caught in 3m53s locally. Registry and
+audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mutation_check_audit.py`).
+
 ## Waiting on the owner
 - Two or three real sample circulars and the target regulator (needed by P4, P5)
 - Which cloud LLM provider, with a zero-retention enterprise endpoint in an approved region? (P3.1)
@@ -219,7 +224,9 @@ Tag pushes are blocked by the web proxy (HTTP 403), so Claude only records them.
   Evidence (2026-12-10): `pytest tests/integration/test_gateway_resilience.py` 18 passed; existing 27 gateway tests still green;
   `python tools/mutation_check_gateway_resilience.py` -> 13/13 caught. Health probes are passive (breaker state at
   `/v1/health/models`); active probes need a real provider (P3.4). Budget counter still in memory.
-- [ ] P3.3 `GatewayClient` for agents; error mapping to the 27.4 taxonomy
+- [x] P3.3 `GatewayClient` for agents; error mapping to the 27.4 taxonomy
+  Evidence (2026-12-10): `pytest tests/integration/test_gateway_client.py` -> 17 passed (real gateway app in-process + canned errors).
+  Not run against a real provider (P3.4).
 - [ ] P3.4 Wire the cloud provider end to end (real calls for both tiers); key only in `.env`
 - [ ] P3.5 OpenTelemetry metrics and traces on the gateway
 - [ ] P3.6 Parity harness skeleton (runs a task set against each model, writes a report)

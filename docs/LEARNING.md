@@ -126,3 +126,22 @@ too weak: the leak only exists for a model allowed in two classes, so I added ex
 1. Why is the cache hit checked after the policy check and keyed by model? Policy decides who may answer; the cache
    only skips a call. If the key lacked the model, text from model A could be served as if model B had written it.
 2. Why does a non-retryable error not trip the breaker? It means OUR request was bad, not that the model is unhealthy.
+
+## P3.3 `GatewayClient` for agents (2026-12-10)
+**What and why.** Agents (extractor, mapper, critic) must reach models only through the gateway (invariant 1: no agent
+code holds provider or deployment credentials). `HttpGatewayClient` is the one thing they import: it sends the agent's
+own service token, the case id, the task and the NAMES of the input artefacts, and returns text, model used and data
+class. It never chooses a model; the gateway's policy does.
+**Error mapping (27.4).** Policy denials (restricted data, unlabelled input, wrong task, bad token, budget) ->
+`PolicyViolation` (never retried); no eligible model or label store down -> `PolicyUnavailable` (retry later, policy is
+never relaxed); every provider failed, transport error, 5xx, malformed answer -> `TransientProviderError` (Temporal
+retries with backoff); bad request -> `SchemaFailure`. An unknown gateway code is mapped by HTTP status and never
+treated as success. Transport errors do not echo host names.
+**Plan and result.** `services/gateway/client.py`, 17 tests in `tests/integration/test_gateway_client.py`, run against
+the real gateway app in-process and against canned answers. Empty artefact lists and empty messages are refused
+client-side without a network call.
+**Teach-back.**
+1. Why is a 403 not retried but a 502 is? A 403 is a decision about the data; asking again gives the same answer. A
+   502 means providers were down; later they may be up.
+2. Why must the client send artefact names instead of a data class? The agent could claim "public" for restricted
+   text; the gateway computes the class itself from the registry's labels.

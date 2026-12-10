@@ -17,6 +17,9 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Only the schema tests: the registry and audit suites have their own mutation tools, and running all of tests/db
+# for every mutation made this job exceed its CI timeout.
+SCHEMA_TESTS = ["tests/db/test_schema.py"]
 M1, M2, M3 = "0001_core_lineage.py", "0002_labels_audit_downstream.py", "0003_immutability_triggers.py"
 M4 = "0004_snapshot_pin.py"
 
@@ -87,7 +90,7 @@ NOT_A_WEAKENING = {"(equivalent for BU_ONLY tables: kept out of the list)", "(sk
 
 
 def run_tests(env: dict[str, str]) -> int:
-    cmd = [sys.executable, "-m", "pytest", "tests/db", "-q", "-x", "-p", "no:cacheprovider"]
+    cmd = [sys.executable, "-m", "pytest", *SCHEMA_TESTS, "-q", "-x", "-p", "no:cacheprovider"]
     try:
         return subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, timeout=240).returncode
     except subprocess.TimeoutExpired:
