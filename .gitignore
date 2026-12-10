@@ -8,3 +8,8 @@ __pycache__/
 audit-logs/
 .claude/worktrees/
 .claude/settings.local.json
+
+# Python build artifacts
+*.egg-info/
+build/
+dist/
