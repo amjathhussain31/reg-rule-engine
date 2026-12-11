@@ -16,7 +16,10 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **CI (2026-12-11):** every run on `main` up to `03c5198` green except `29bed62` (fixed by `b7acd7e`).
+- **Phase:** P3 and P4 built (P3.1-P3.6, P4.1-P4.4 ticked). **Next: P5.1** gold set v1 on the 3 RBI samples
+  (expected obligations with verbatim spans, applicability, expected rule behaviour). Acceptance for P5: grounding 100%;
+  recall/precision and compile rate measured against section 1.4 targets.
+- **CI (2026-12-11):** every run on `main` up to `03c5198` green except `29bed62` (fixed by `b7acd7e`); later runs to be checked at the start of P5.
 - **Environment:** Postgres 16 + pgvector: `pg_ctlcluster 16 main start` each VM; `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
   venv `/tmp/claude-0/venv`. `LLM_API_KEY` set (Groq). `temporal.download` blocked (3 workflow tests skip).
 - **Decisions (one line each):**
@@ -313,6 +316,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   gateway skeleton, Temporal workflow written (unrun). Evidence: `make test` 145 passed, 3 skipped.
 
 ## Notes
+- P4 (2026-12-11): unverified/unrun: KYC supersession (rbi.org.in blocked); the repeal table on e-mandate page 4 is
+  read as text, so its reference numbers split across cells are only partly extracted; embeddings are a hashing
+  embedder, not a neural model (deviation from "local embeddings" intent in spec 4.4: same interface, swappable).
 - Decided 2026-12-08: phase order P0 to P10 stands; no external deadline reorders it.
 - Decided 2026-12-08: one person builds the whole solution in Claude Code; no team roles.
 - Decided 2026-12-08: cloud-only models (ADR 0001, revises D5).
@@ -620,6 +626,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-11 | FAST BUILD switch; P3.5, P4.1-P4.4 | `make test-fast` (DB required) 967 passed, 3 skipped (Temporal download blocked); ruff clean. One push (`ac19738`) went out with a ruff line-length error, fixed in `69d8170`. |
 | 2026-12-10 | P2 gate review | evidence met (hash-identical reruns, oracle ground truth 485/485 and 777/777, fuzz 0 on 3 more seeds, `make test` 566 passed with DB); security PASS (5 fixes), dsl-semantics 2 bugs fixed; guardian BLOCK (1 must-fix) fixed; no second review. `make test` 570 passed with DB. |
 | 2026-12-10 | P2.2 diff and conflicts | `test_diff.py` 14 passed; `make test-fast` 481 passed; ruff clean; fuzz seed 31: 0 disagreements; diff mutations 17/17 caught. Not pushed. |
 | 2026-12-10 | P2.1 linter | `test_lint.py` 45 passed; `make test-fast` 467 passed; ruff clean; fuzz seed 21: 0 disagreements; lint mutations 17/17 caught. Not pushed. |
