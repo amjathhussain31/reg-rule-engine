@@ -8,7 +8,7 @@ claude.ai/code instead. Rules for Claude live in `CLAUDE.md`; this file explains
 - Each session runs in a **cloud VM** that is created fresh, with this repo cloned on a `claude/...` branch.
   When the session ends (or sits idle), the VM is thrown away. **Only what is pushed survives.**
 - Nothing from your own computer is there: no `.venv`, no Docker daemon of yours, no `.env`.
-- Claude commits on the session branch (`claude/...`) and, in autonomous mode (since 2026-12-10), pushes straight to
+- Claude commits on the session branch (`claude/...`) and, in FAST BUILD mode (since 2026-12-11), pushes straight to
   `main` after every task with `git push origin HEAD:main` (fast-forward only, never force). The branch itself is not
   pushed. There is no PR. The environment's own Stop hook nags about unpushed commits on the session branch; that
   message is not a reason to push the branch.
@@ -22,33 +22,26 @@ claude.ai/code instead. Rules for Claude live in `CLAUDE.md`; this file explains
 - Hooks (`.claude/hooks/`) and the file guard are written for terminal use. Whether they all fire in a web
   session has not been confirmed. Do not rely on them alone; read the test output yourself.
 
-## 2. The loop for every task (autonomous mode)
+## 2. The loop for every task (FAST BUILD mode, since 2026-12-11)
 
-Claude does not wait for "go" or "push". It works through the unticked tasks in `docs/PROGRESS.md` in order.
+Claude builds every remaining task in `docs/PROGRESS.md`, then the integration, in order, without waiting for you.
 
-1. **Explain and plan.** Claude writes the why, the alternatives and the plan into `docs/LEARNING.md` in plain words.
-   Read it afterwards; if you disagree, say so and Claude fixes forward.
-2. **Build.** Tests first, then code, in small steps with `make test-fast` after each.
-3. **Prove.** `/verify` (tests, lint, schema drift, compose lint) and the review agents. Claude shows the real output
-   and says "not run" for anything it could not run.
-4. **Handoff.** `/handoff` updates `docs/PROGRESS.md` so it travels in the same push as the work. `docs/LEARNING.md`
-   gets 2 teach-back questions with answers.
-5. **Push to `main`, automatically.** Only if `make test-fast` and `ruff check .` pass in the same turn. If they fail
-   Claude fixes them; after 3 failed attempts at one problem it stops and asks you. If `main` moved, Claude runs
-   `git pull --rebase origin main`, reruns the tests and pushes again.
-6. **Check CI.** A red run is the next task. Your review is afterwards: read the commits, the CI runs and
-   `docs/LEARNING.md`. Fix forward, or `git revert`.
-7. **End of a phase.** `/gate-review`. GO: Claude tags `phase-N-done` locally and lists the name and full SHA in PROGRESS.md ("Tags for the owner to create on GitHub"); the web proxy blocks tag pushes, so you create them. NO-GO: it fixes what the
-   review found, or stops and asks if that needs your decision.
-8. **Small decisions** are made by Claude and written to `docs/PROGRESS.md` with the reason.
+1. **Build** with tests alongside. No LEARNING.md entries, teach-back, plans for approval, mutation checks or per-task
+   reviewer agents.
+2. **Prove**: `make test-fast` (and `ruff check .`) once before each push. A red run is never pushed; tests are never
+   weakened or deleted.
+3. **Push to `main`** after each task (`git push origin HEAD:main`, fast-forward only). CI is checked at the start of
+   each phase; a red run is fixed first.
+4. **Decisions** within D1-D10 / ADR 0001-0004 are Claude's, one line each in `docs/PROGRESS.md`. Permissive
+   dependencies (MIT, BSD, Apache-2.0, ISC, PSF) are added and recorded in `docs/LICENSES.md`; never AGPL, GPL, SSPL.
+5. **Blocked on you** (secrets, real data, paid services, GitHub settings): recorded under "Waiting on the owner",
+   skipped, and Claude continues.
+6. **End of a phase**: `/handoff`; tags recorded in PROGRESS.md (the proxy blocks tag pushes, so you create them).
+7. **End of the build**: full `make test`, fuzz and differential tests, one `invariant-guardian` and one
+   `security-reviewer` pass over everything, and fixes.
 
-**Claude stops and asks you only for:** guarded invariant files, a new dependency or non-permissive licence, an
-architecture decision or change to D1-D10 / ADR 0001-0003, a High or Critical security finding, secrets, real bank
-data or circulars, paid services or GitHub settings, anything irreversible or a test it would have to weaken, a gate
-that fails twice for the same reason, and 3 failed attempts at one problem.
-
-When the context is nearly full Claude runs `/handoff` and tells you to start a new session with
-"Continue from docs/PROGRESS.md in autonomous mode."
+Claude stops and asks only for something irreversible. When the context is nearly full it pushes, updates
+PROGRESS.md and tells you to "start a new session with the FAST BUILD prompt".
 
 ## 3. Two sessions at once
 

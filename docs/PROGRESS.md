@@ -5,30 +5,21 @@ Plan and build guide: `docs/BUILD_PLAN.md`. Spec: `docs/MASTER_CONTEXT.md` (sect
 Evidence rule: a task is ticked only with the command that proved it.
 
 ## Now
-- **Phase:** P1 nearly done (P1.1, P1.2, P1.4, P1.5 ticked; P1.3 core built, see its line). P2 built, gate not closed.
-- **Session 2026-12-10 (autonomous), done:** P1.3 closed (migration 0006), P1.4, P1.5, P3.2-P3.4, P3.6, P4.2, migration 0007
-  (guardian M1), security fixes M1/L1/L3. CI: `b7acd7e` green; `29bed62` red (ruff whitespace, fixed in `b7acd7e`); runs for
-  `f425377`, `2134a06`, `8a9d127` were `in_progress` at the end: CHECK THEM FIRST. Both reviewers (guardian BLOCK->fixed,
-  security PASS) are recorded at the end of Notes with their still-open items.
-- **Next, no owner needed:** P4.3 (hidden-text flags, cross references; `ParseResult.hidden_text` already carries the HTML
-  hidden text), P3 mutation tests for P3.3/P3.6, the open review items (separate DB login roles per service before P6, S1 audit
-  wrapper), P6.5, P7.1. The P1 gate needs the owner to run `/gate-review`.
-- **Blocked on the owner (cannot be done autonomously):**
-  1. Tags: `git push origin phase-0-done` and `phase-2-done` are refused by the sandbox proxy (HTTP 403 on tag refs), so
-     no phase tag could be pushed from the web VM. `phase-0-done` exists locally only in a dead VM; recreate with
-     `git tag phase-0-done 9f48ff5`. `phase-2-done`: owner to confirm (third re-check fixes are in, no 4th review run).
-  2. P3.1 is decided (Groq, ADR 0004); still open: confirm its zero-retention terms; P4 needs sample circulars; P6.4 and P8.1 need
-     `/decision`. These stop P3.4 onward, P4, P5, P6.4, P8.
-- **Needs owner approval:** P3.5 (OpenTelemetry = new dependency; or choose a dependency-free `/metrics`).
-- **Can continue without the owner, next in order:** finish P1.3 (privilege separation migration with a runtime role,
-  list in P1.3 notes), then the P1 gate-review (record tag `phase-1-done` locally + in the Tags table), P3 gate items that
-  need no provider (mutation tests for P3.3/P3.6), P4.2/P4.3 with synthetic text only, P6.5, P7.1 OPA policies.
-- **Environment:** Postgres 16 + pgvector must be started each VM (`pg_ctlcluster 16 main start`), role and db
-  `regengine` (password `regengine`, dev only), `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
-  venv: `python3.12 -m venv /tmp/claude-0/venv && pip install -e ".[dev]"`. `LLM_API_KEY` is set (Groq key, 56 chars, checked 2026-12-10). `temporal.download` is
-  blocked in this session's environment (3 workflow tests skip: add the host to the allowlist).
-- **Acceptance (P1 gate):** lineage query clause -> deployment works on test data; tamper test fails verification;
-  contract tests pass for fakes and real.
+- **Mode:** FAST BUILD since 2026-12-11 (owner): see `CLAUDE.md`. Build all remaining tasks in order, push after each.
+- **Owner decisions 2026-12-11:**
+  - P3.5 approved: OpenTelemetry API + SDK only (licences recorded in `docs/LICENSES.md`).
+  - P4.1: pdfplumber (MIT) over PyMuPDF (AGPL); verify pdfminer.six, Pillow, pypdfium2 licences before adding.
+  - Regulator: RBI. Samples in `samples/rbi/` (see `samples/README.md`); all circulars are PUBLIC data class.
+  - Groq: owner enabled Zero Data Retention. Free-tier models are public-data-only; Groq documents no regional
+    processing, so it does NOT meet ADR 0001 for bank data; a deployment provider is still to be chosen.
+- **Groq models (2026-12-11, `/openai/v1/models`, 11 listed):** author = `openai/gpt-oss-120b` (OpenAI family, 131k context,
+  strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
+  Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
+  (not chat-text models). Already in `policies/models/routes.yaml`.
+- **CI (2026-12-11):** every run on `main` up to `03c5198` green except `29bed62` (fixed by `b7acd7e`).
+- **Environment:** Postgres 16 + pgvector: `pg_ctlcluster 16 main start` each VM; `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
+  venv `/tmp/claude-0/venv`. `LLM_API_KEY` set (Groq). `temporal.download` blocked (3 workflow tests skip).
+- **Decisions (one line each):**
 
 ## Tags for the owner to create on GitHub
 Tag pushes are blocked by the web proxy (HTTP 403), so Claude only records them. Create each with
