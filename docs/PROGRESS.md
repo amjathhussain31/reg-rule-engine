@@ -20,6 +20,7 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Environment:** Postgres 16 + pgvector: `pg_ctlcluster 16 main start` each VM; `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
   venv `/tmp/claude-0/venv`. `LLM_API_KEY` set (Groq). `temporal.download` blocked (3 workflow tests skip).
 - **Decisions (one line each):**
+  - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
 Tag pushes are blocked by the web proxy (HTTP 403), so Claude only records them. Create each with
@@ -234,9 +235,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   Evidence (2026-12-10): `pytest tests/integration/test_gateway_live_groq.py` -> 3 passed with `LLM_API_KEY` set (real calls to
   both tiers, audit has hashes and token counts only, critic forced to the other family, internal/restricted refused with no call).
   The key is an environment variable here (not `.env`). Not run: the compose stack (gateway container needs the env var).
-- [ ] P3.5 OpenTelemetry metrics and traces on the gateway
-  **SKIPPED, needs the owner:** adds `opentelemetry-api`/`-sdk` (new dependency, Apache-2.0: please approve), or choose a
-  dependency-free alternative (JSON metrics at `/metrics`). Not started.
+- [x] P3.5 OpenTelemetry metrics and traces on the gateway (2026-12-11: `pytest tests/integration/test_gateway_telemetry.py` 4 passed;
+  counters requests/tokens, latency histogram, one span per request; attributes limited to outcome/task/data class/model/provider;
+  JSON at `/v1/metrics` (token required). No exporter package (owner approved API + SDK only).
 - [x] P3.6 Parity harness skeleton (runs a task set against each model, writes a report)
   Evidence (2026-12-10): `pytest tests/unit/test_parity.py` -> 8 passed (fake client, and the real gateway app in-process with fake
   adapters). Report = hashes, verdicts, error classes, never text; hash ignores latency. No mutation check yet (skeleton).

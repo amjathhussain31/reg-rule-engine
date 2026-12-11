@@ -25,6 +25,13 @@ must be re-checked when image tags are pinned.
 | Alembic, SQLAlchemy | MIT | permissive | Official project pages, 2026-12-10 (ADR 0003). SQLAlchemy is only Alembic's dependency. |
 | psycopg 3 | LGPL-3.0 | weak copyleft | Official project page, 2026-12-10 (ADR 0003). We import it unmodified. psycopg-pool and psycopg-binary: licence not yet verified. |
 | Mako, MarkupSafe, typing-extensions | not yet verified | | Transitive via Alembic. Package metadata showed no licence field; read the official pages before P1.2 is ticked. |
+| pdfplumber 0.11.11 | MIT | permissive | pip metadata (classifier), 2026-12-11. P4.1 PDF parser (owner decision). |
+| pdfminer.six 20260107 | MIT | permissive | pip metadata (License-Expression), 2026-12-11. pdfplumber dependency. |
+| Pillow 13.0.0 | MIT-CMU (HPND-style) | permissive | pip metadata, 2026-12-11. pdfplumber dependency. |
+| pypdfium2 5.15.2 | BSD-3-Clause, Apache-2.0 (+ PDFium BSD-3 and its bundled deps) | permissive | pip metadata, 2026-12-11. pdfplumber dependency. |
+| cryptography 51.0.1, cffi 2.1.1, pycparser 3.12, charset-normalizer 3.5.3 | Apache-2.0 OR BSD-3 / MIT-0 / BSD-3 / MIT | permissive | pip metadata, 2026-12-11. pdfminer.six dependencies. |
+| opentelemetry-api, opentelemetry-sdk 1.46.1, opentelemetry-semantic-conventions 0.67b1 | Apache-2.0 | permissive | pip metadata, 2026-12-11. P3.5 (owner approved API + SDK only). |
+| typing-extensions 4.16.0 | PSF-2.0 | permissive | pip metadata, 2026-12-11 (was unverified). |
 
 **Not yet verified:** PostgreSQL server itself, vLLM, Ollama, every LLM model licence (chosen only after the
 parity harness exists), Redis/Valkey (not used), Docker base images.

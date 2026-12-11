@@ -24,6 +24,7 @@ from .audit import AuditRecord, AuditSink
 from .config import GatewayConfig
 from .policy import Denied, eligible_models
 from .resilience import Resilience
+from .telemetry import Telemetry
 
 
 class LabelStoreUnavailable(Exception):
@@ -60,8 +61,10 @@ def _ok(call_id: str, model_name: str, content: str, usage: dict, mid: str, data
 
 
 def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, ProviderAdapter],
-               audit: AuditSink, resilience: Resilience | None = None) -> FastAPI:
+               audit: AuditSink, resilience: Resilience | None = None,
+               telemetry: Telemetry | None = None) -> FastAPI:
     res = resilience or Resilience()
+    tel = telemetry or Telemetry()
     app = FastAPI(title="Model Gateway", version="0.1.0")
     spent: dict[str, int] = {}  # case_id -> tokens used (in-memory for Sprint 1; Postgres later)
 
@@ -84,6 +87,12 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
             return _error(401, "unauthenticated", "invalid or missing service token")
         return {"breakers": res.health(), "cache_entries": res.cache.size() if res.cache else 0}
 
+    @app.get("/v1/metrics")
+    async def metrics(authorization: str | None = Header(default=None)):
+        if authenticate(authorization) is None:
+            return _error(401, "unauthenticated", "invalid or missing service token")
+        return {"metrics": tel.snapshot()}
+
     @app.post("/v1/chat/completions")
     async def chat(request: Request,
                    authorization: str | None = Header(default=None),
@@ -92,6 +101,7 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
                    x_input_artifacts: str | None = Header(default=None),
                    x_exclude_families: str | None = Header(default=None)):
         call_id, t0 = str(uuid.uuid4()), time.monotonic()
+        span = tel.tracer.start_span("gateway.chat")
         agent = authenticate(authorization)
         artifacts = [a.strip() for a in (x_input_artifacts or "").split(",") if a.strip()]
         rec = AuditRecord(call_id=call_id, ts=datetime.now(UTC).isoformat(), agent=agent or "unauthenticated",
@@ -103,6 +113,13 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
                 setattr(rec, k, v)
             rec.latency_ms = int((time.monotonic() - t0) * 1000)
             audit.write(rec)
+            # only a task the agent may run becomes an attribute: caller-chosen strings must not grow cardinality
+            task_attr = rec.task if agent and rec.task in cfg.agents[agent].tasks else ""
+            tel.record(outcome=rec.outcome, task=task_attr, data_class=rec.data_class,
+                       model=rec.model_used, provider=rec.provider, latency_ms=rec.latency_ms, tokens=rec.tokens or 0)
+            tel.end_span(span, outcome=rec.outcome, task=task_attr, data_class=rec.data_class,
+                         model=rec.model_used, provider=rec.provider)
+            span.end()
             return resp
 
         if agent is None:
