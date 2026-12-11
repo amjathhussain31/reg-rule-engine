@@ -326,6 +326,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   gateway skeleton, Temporal workflow written (unrun). Evidence: `make test` 145 passed, 3 skipped.
 
 ## Notes
+- P5 (2026-12-11): unrun: the policy mapper on real bank policies (none available; unit-tested on synthetic ones);
+  LangGraph not used (MPL-2.0 transitive dependency), in-house bounded loop instead; agents are not yet wired into
+  Temporal activities (P6.1). The gateway's 429 from Groq maps to `all_providers_failed` (502); the eval waits it out.
 - P4 (2026-12-11): unverified/unrun: KYC supersession (rbi.org.in blocked); the repeal table on e-mandate page 4 is
   read as text, so its reference numbers split across cells are only partly extracted; embeddings are a hashing
   embedder, not a neural model (deviation from "local embeddings" intent in spec 4.4: same interface, swappable).
@@ -636,7 +639,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
-| 2026-12-11 | P5.1-P5.6 agents + live evaluation | `make test-fast` (DB) 1000+ passed, 3 skipped; live eval metrics in Now. |
+| 2026-12-11 | P5.1-P5.6 agents + live evaluation | `make test-fast` (DB) 999 passed, 3 skipped (Temporal download blocked); ruff clean; live eval metrics in Now. |
 | 2026-12-11 | FAST BUILD switch; P3.5, P4.1-P4.4 | `make test-fast` (DB required) 967 passed, 3 skipped (Temporal download blocked); ruff clean. One push (`ac19738`) went out with a ruff line-length error, fixed in `69d8170`. |
 | 2026-12-10 | P2 gate review | evidence met (hash-identical reruns, oracle ground truth 485/485 and 777/777, fuzz 0 on 3 more seeds, `make test` 566 passed with DB); security PASS (5 fixes), dsl-semantics 2 bugs fixed; guardian BLOCK (1 must-fix) fixed; no second review. `make test` 570 passed with DB. |
 | 2026-12-10 | P2.2 diff and conflicts | `test_diff.py` 14 passed; `make test-fast` 481 passed; ruff clean; fuzz seed 31: 0 disagreements; diff mutations 17/17 caught. Not pushed. |
