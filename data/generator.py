@@ -23,9 +23,20 @@ EFFECTIVE_EDGES = [datetime(2026, 12, 25), datetime(2027, 1, 1), datetime(2027, 
 DEFAULT_START = datetime(2026, 12, 20)  # straddles the 2027-01-01 effective date
 
 
+def _mandate_fields(r: random.Random) -> dict:
+    recurring = r.random() < 0.3
+    return {
+        "txn.mandate": "recurring" if recurring else r.choice([None, None, "none"]),
+        "txn.auth": r.choice(["afa", "none", None]) if r.random() < 0.95 else None,
+        "txn.purpose": r.choice(["retail", "retail", "insurance", "mutual_fund", "card_bill", None]),
+    }
+
+
 def generate(n: int, seed: int = 0, customers: int | None = None, start: datetime = DEFAULT_START,
              span_days: int = 24) -> list[dict]:
     rng = random.Random(seed)
+    # separate stream for the recurring-payment fields (added in P5.5), so older seeds keep every other value
+    rng_m = random.Random(seed * 7919 + 17)
     n_cust = customers or max(5, n // 40)
     profiles = []
     for c in range(n_cust):
@@ -76,5 +87,6 @@ def generate(n: int, seed: int = 0, customers: int | None = None, start: datetim
             "customer.segment": p["segment"],
             "customer.risk": p["risk"],
             "account.age_days": p["age"],
+            **_mandate_fields(rng_m),
         })
     return records

@@ -189,6 +189,11 @@ class Applicability(_Strict):
     circular_id: CircularId
     verdict: Literal["applies", "not_applies", "ambiguous"]
     reasons: list[ApplicabilityReason] = Field(default_factory=list)
+    # P5.3: the circular's own status (ingestion, from its watermark) and who decided the verdict
+    status: Literal["live", "withdrawn", "subsumed"] = "live"
+    parent_ref: str | None = Field(default=None, max_length=200)  # SUBSUMED: the circular it now lives in
+    decided_by: Literal["rules", "llm"] = "rules"
+    explanation: str = Field(default="", max_length=2000)
 
 
 class ClarificationRequest(_Strict):

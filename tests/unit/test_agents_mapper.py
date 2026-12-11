@@ -1,0 +1,44 @@
+from services.agents.mapper import PolicyMapper
+from services.registry.models import Obligation, span_hash
+from services.retrieval.evaluate import gold_docs, load_gold
+from services.retrieval.hybrid import InMemoryIndex
+from tests.agents_helpers import ScriptedClient
+
+
+def ob(span="An issuer shall send a pre-transaction notification to the customer, at least 24 hours prior to the "
+            "actual charge / debit.", automatable="yes"):
+    return Obligation(id="OBL-N1", clause_id="RBI-EMANDATE-2026/6(a)", modality="MUST", actor="issuer",
+                      action="send_pre_transaction_notification", span_text=span, span_hash=span_hash(span),
+                      automatable=automatable)
+
+
+def rig(*answers):
+    ix, texts = InMemoryIndex(), {}
+    for d in gold_docs(load_gold()):
+        ix.add(d)
+        texts[d.doc_id] = d.text
+    c = ScriptedClient(*answers)
+    return PolicyMapper(c, ix, texts), c
+
+
+def test_non_automatable_needs_no_model_call():
+    m, c = rig("unused")
+    r = m.run(ob(automatable="no"))
+    assert r.verdict == "NON_AUTOMATABLE" and not r.backtestable and c.calls == []
+
+
+def test_covered_cites_retrieved_policy_and_hashes_come_from_the_index():
+    m, c = rig({"verdict": "COVERED", "cited": ["POL-NOTIFY/2.1"], "explanation": "advance alert 24h"})
+    r = m.run(ob())
+    assert r.verdict == "COVERED" and r.policy_clause_ids == ["POL-NOTIFY/2.1"] and len(r.policy_hashes) == 1
+    assert "POL-NOTIFY/2.1" in c.calls[0]["messages"][1]["content"]   # the hit was retrieved and quoted
+    assert r.id == m.run(ob()).id                                    # deterministic id
+
+
+def test_citation_outside_the_hits_is_repaired_or_becomes_gap():
+    m, c = rig({"verdict": "COVERED", "cited": ["POL-INVENTED/1"]}, {"verdict": "COVERED", "cited": ["POL-X/9"]},
+               {"verdict": "COVERED", "cited": ["nope"]})
+    r = m.run(ob())
+    assert r.verdict == "GAP" and len(c.calls) == 3 and "human" in r.explanation
+    m2, _ = rig({"verdict": "COVERED", "cited": ["POL-INVENTED/1"]}, {"verdict": "GAP", "cited": []})
+    assert m2.run(ob()).verdict == "GAP"

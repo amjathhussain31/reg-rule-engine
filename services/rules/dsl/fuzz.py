@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import random
 
-STR_FIELDS = ["txn.type", "txn.channel", "txn.country", "txn.currency", "customer.segment", "customer.risk"]
+STR_FIELDS = ["txn.type", "txn.channel", "txn.country", "txn.currency", "customer.segment", "customer.risk",
+              "txn.mandate", "txn.auth", "txn.purpose"]
 NUM_FIELDS = ["txn.amount", "account.age_days"]
 NULLABLE = ["txn.amount", "txn.channel", "txn.country", "customer.risk", "account.age_days"]
 STR_VOCAB = ["cash_deposit", "cash_withdrawal", "wire", "card", "upi", "branch", "atm", "online",

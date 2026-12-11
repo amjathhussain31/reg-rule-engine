@@ -36,12 +36,50 @@
       "title": "Circular Id",
       "type": "string"
     },
+    "decided_by": {
+      "default": "rules",
+      "enum": [
+        "rules",
+        "llm"
+      ],
+      "title": "Decided By",
+      "type": "string"
+    },
+    "explanation": {
+      "default": "",
+      "maxLength": 2000,
+      "title": "Explanation",
+      "type": "string"
+    },
+    "parent_ref": {
+      "anyOf": [
+        {
+          "maxLength": 200,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Ref"
+    },
     "reasons": {
       "items": {
         "$ref": "#/$defs/ApplicabilityReason"
       },
       "title": "Reasons",
       "type": "array"
+    },
+    "status": {
+      "default": "live",
+      "enum": [
+        "live",
+        "withdrawn",
+        "subsumed"
+      ],
+      "title": "Status",
+      "type": "string"
     },
     "verdict": {
       "enum": [

@@ -40,6 +40,12 @@ _FIELDS = [
     FieldDef("customer.segment", "customer_segment", T.STR, False, groupable=True),
     FieldDef("customer.risk", "customer_risk", T.STR, True),
     FieldDef("account.age_days", "account_age_days", T.NUM, True),
+    # P5.5 (RBI e-mandate framework): recurring-payment facts. Strings, so both evaluators treat them exactly like the
+    # other string fields. mandate: 'recurring' or NULL; auth: 'afa' or 'none'; purpose: 'insurance',
+    # 'mutual_fund', 'card_bill', 'retail', ...
+    FieldDef("txn.mandate", "txn_mandate", T.STR, True, groupable=True),
+    FieldDef("txn.auth", "txn_auth", T.STR, True, groupable=True),
+    FieldDef("txn.purpose", "txn_purpose", T.STR, True, groupable=True),
 ]
 
 FIELDS: dict[str, FieldDef] = {f.name: f for f in _FIELDS}
