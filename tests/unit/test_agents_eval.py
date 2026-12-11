@@ -40,7 +40,7 @@ def test_perfect_model_meets_every_target():
     rep = evaluate(PerfectModel(), PerfectModel())
     m = rep["metrics"]
     assert m["grounding_rate"] == 1.0 and m["critical_recall"] == 1.0 and m["precision"] == 1.0
-    assert m["applicability_accuracy"] == 1.0 and m["compile_rate"] == 1.0
+    assert m["applicability_accuracy"] == 1.0 and m["compile_rate"] == 1.0 and m["rule_semantic_match"] == 1.0
     assert all(rep["meets_target"].values())
 
 
@@ -55,3 +55,13 @@ def test_missed_and_extra_obligations_lower_recall_and_precision():
 def test_span_matching_is_per_clause_and_tolerant_to_trimming():
     assert matches("The issuer shall do X.", "C/1", "the issuer shall do x", "C/1")
     assert not matches("The issuer shall do X.", "C/1", "The issuer shall do X.", "C/2")
+
+
+def test_a_rule_that_compiles_but_misses_the_recurring_condition_is_not_a_semantic_match():
+    from services.evaluation.agents_eval import behaves_as_gold
+    spec = GOLD_DATA["circulars"][0]["rules"][0]
+    sloppy = {**GOOD, "id": "R-X", "version": 1, "status": "draft", "dsl_version": "1.0",
+              "provenance": {"circular": "C", "clause": "8(a)", "obligation": "OBL-X", "span_hash": "sha256:ab"},
+              "when": "txn.amount > 15000 && txn.auth != 'afa'"}
+    good = {**sloppy, "when": GOOD["when"]}
+    assert behaves_as_gold(good, spec) and not behaves_as_gold(sloppy, spec)

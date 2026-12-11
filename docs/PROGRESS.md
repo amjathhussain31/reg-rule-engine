@@ -16,9 +16,12 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P3 and P4 built (P3.1-P3.6, P4.1-P4.4 ticked). **Next: P5.1** gold set v1 on the 3 RBI samples
-  (expected obligations with verbatim spans, applicability, expected rule behaviour). Acceptance for P5: grounding 100%;
-  recall/precision and compile rate measured against section 1.4 targets.
+- **Phase:** P5 built (P5.1-P5.6 ticked). **Next: P6.1** `CaseWorkflow` on real activities, passing IDs not payloads.
+  P6 gate: one scripted run circular in -> obligations -> rule -> backtest -> approval -> shadow, all audited.
+- **P5 gate (measured, live, 2026-12-11):** grounding 100% MET; critical recall 100% MET (target 95%); precision 50% NOT
+  MET (target 90%: most "extra" items are finer-grained real obligations that the sparse gold set does not list, e.g.
+  4(a) first sentence, 6(c) AFA validation, 8(b)); applicability 100% MET; compile 100% MET; rule semantic match 0/1:
+  the drafted 8(a) rule misses the 8(b) higher limit (another clause) -> next step: give the author sibling obligations.
 - **CI (2026-12-11):** every run on `main` up to `03c5198` green except `29bed62` (fixed by `b7acd7e`); later runs to be checked at the start of P5.
 - **Environment:** Postgres 16 + pgvector: `pg_ctlcluster 16 main start` each VM; `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
   venv `/tmp/claude-0/venv`. `LLM_API_KEY` set (Groq). `temporal.download` blocked (3 workflow tests skip).
@@ -32,6 +35,9 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P4.4: retrieval gold set uses SYNTHETIC internal policies (no real bank policies available).
   - P5: no LangGraph: it pulls `meteorjson` (MPL-2.0, not on the permitted list); a tiny in-house bounded graph (extract -> check -> repair, in memory, no checkpointer) keeps D3's semantics. Owner may approve LangGraph later.
   - P5.1: gold labels written by Claude from the public samples, not by a domain expert (spec 7.3): owner to review.
+  - P5.5: three nullable STRING fields (`txn.mandate`, `txn.auth`, `txn.purpose`) instead of booleans: both evaluators already treat strings identically; generator uses a separate random stream so older seeds keep their values.
+  - P5: extractor sends clauses in batches of ~3,000 characters and repairs quote at most 4,000 characters of the previous answer (free-tier token limits, accuracy).
+  - P5: `PatientClient` (eval only) waits on provider rate limits; production retry policy stays in the gateway/Temporal.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -58,6 +64,7 @@ The `database` job's step `tools/mutation_check_schema.py` ran ALL of `tests/db`
 audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mutation_check_audit.py`).
 
 ## Waiting on the owner
+- Gold set growth: the precision metric needs the full obligation list per circular (expert-labelled) to be meaningful.
 - Expert review of `data/gold/agents_v1.json` (labelled by Claude, not by a compliance expert).
 - A deployment LLM provider that meets ADR 0001 for bank data (Groq: zero retention enabled, but no documented regional
   processing; public data only).
@@ -266,11 +273,11 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 
 ### P5 Agents (spec 7) - LangGraph inside Temporal activities
 - [x] P5.1 Gold set v1 (sample circulars, expected obligations, applicability, expected rule behaviour) (2026-12-11: `data/gold/agents_v1.json`, 17 obligations (11 critical) over 3 RBI samples, 2 synthetic bank profiles, 1 rule with fires/silent records; `pytest tests/integration/test_gold_agents.py` 4 passed: every gold span passes `check_grounding`, statuses match ingestion)
-- [ ] P5.2 Obligation extractor with grounding and repair loop
-- [ ] P5.3 Applicability agent (deterministic pre-filter + LLM)
-- [ ] P5.4 Policy mapper
-- [ ] P5.5 Rule author with compiler-in-the-loop (`RuleService.validate`)
-- [ ] P5.6 Critic on a different model family; evaluation report
+- [x] P5.2 Obligation extractor with grounding and repair loop (`services/agents/extractor.py`; `pytest tests/unit/test_agents_extractor.py` 7 passed) (2026-12-11, live on Groq, `python tools/agents_eval.py` -> `docs/eval/agents_v1_report.json`: grounding 1.00, critical recall 1.00, recall 1.00, precision 0.50, applicability 1.00, compile 1.00, rule semantic match 0/1; 17 model calls, 33k tokens, 4 rate-limit waits)
+- [x] P5.3 Applicability agent (deterministic pre-filter + LLM) (`services/agents/applicability.py`; `pytest tests/unit/test_agents_applicability.py` 7 passed: all 6 gold verdicts decided by rules, no model call)
+- [x] P5.4 Policy mapper (`services/agents/mapper.py`; `pytest tests/unit/test_agents_mapper.py` 3 passed; citations limited to retrieved hits, hashes from the index). Not in the live run (no real bank policies).
+- [x] P5.5 Rule author with compiler-in-the-loop (`RuleService.validate`) (`services/agents/author.py`; `pytest tests/unit/test_agents_author.py` 5 passed; DSL fields `txn.mandate`, `txn.auth`, `txn.purpose` added, fuzz seed 71: 0 disagreements)
+- [x] P5.6 Critic on a different model family; evaluation report (`services/agents/critic.py`, `services/evaluation/agents_eval.py`; `pytest tests/unit/test_agents_critic.py tests/unit/test_agents_eval.py` 6 passed; live report above)
 - **Gate:** grounding 100%; recall/precision and compile-rate measured against section 1.4 targets
 
 ### P6 Walking skeleton end to end (demo milestone)
@@ -629,6 +636,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-11 | P5.1-P5.6 agents + live evaluation | `make test-fast` (DB) 1000+ passed, 3 skipped; live eval metrics in Now. |
 | 2026-12-11 | FAST BUILD switch; P3.5, P4.1-P4.4 | `make test-fast` (DB required) 967 passed, 3 skipped (Temporal download blocked); ruff clean. One push (`ac19738`) went out with a ruff line-length error, fixed in `69d8170`. |
 | 2026-12-10 | P2 gate review | evidence met (hash-identical reruns, oracle ground truth 485/485 and 777/777, fuzz 0 on 3 more seeds, `make test` 566 passed with DB); security PASS (5 fixes), dsl-semantics 2 bugs fixed; guardian BLOCK (1 must-fix) fixed; no second review. `make test` 570 passed with DB. |
 | 2026-12-10 | P2.2 diff and conflicts | `test_diff.py` 14 passed; `make test-fast` 481 passed; ruff clean; fuzz seed 31: 0 disagreements; diff mutations 17/17 caught. Not pushed. |

@@ -30,12 +30,10 @@ def main() -> int:
         return 2
     gold = json.loads(GOLD.read_text())
     artifacts = [f"circular:{c['id']}" for c in gold["circulars"]]
-    artifacts += [f"obligation:OBL-{x}" for x in []]  # obligation ids are content-addressed: labelled below
     t0 = time.time()
-    with live_clients("eval-agents-v1", artifacts) as (author, critic, audit):
-        labels = audit  # noqa: F841
+    with live_clients("eval-agents-v1", artifacts) as (author, critic, audit, labels):
         a, c = PatientClient(author), PatientClient(critic)
-        rep = evaluate(a, c, only=args.only)
+        rep = evaluate(a, c, only=args.only, on_artifact=lambda aid, lbl: labels.labels.__setitem__(aid, lbl))
         rep["run"] = {"seconds": round(time.time() - t0), "rate_limit_waits": a.retries + c.retries,
                       "model_calls": len(audit.records),
                       "outcomes": {o: sum(r.outcome == o for r in audit.records)

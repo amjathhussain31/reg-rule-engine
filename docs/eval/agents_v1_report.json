@@ -1,0 +1,177 @@
+{
+  "circulars": [
+    {
+      "applicability": {
+        "BANK-SCB-PAY": {
+          "decided_by": "rules",
+          "expected": "applies",
+          "got": "applies",
+          "ok": true
+        },
+        "NBFC-LEND": {
+          "decided_by": "rules",
+          "expected": "not_applies",
+          "got": "not_applies",
+          "ok": true
+        }
+      },
+      "circular": "RBI-EMANDATE-2026",
+      "clarifications": 3,
+      "critic_findings": {
+        "medium": 3
+      },
+      "critical_found": 10,
+      "critical_total": 10,
+      "extra": [
+        "10(b)",
+        "4(a)",
+        "4(b)",
+        "5(b)",
+        "6(b)",
+        "6(c)",
+        "6(c)",
+        "6(d)",
+        "8(a)",
+        "8(b)",
+        "9(b)"
+      ],
+      "extracted": 25,
+      "gold_found": 14,
+      "gold_total": 14,
+      "grounded": 25,
+      "matched_extracted": 14,
+      "missed": [],
+      "needs_human": 0,
+      "rule_attempts": [
+        1
+      ],
+      "rules_attempted": 1,
+      "rules_compiled": 1,
+      "rules_semantic_ok": 0,
+      "status": "live"
+    },
+    {
+      "applicability": {
+        "BANK-SCB-PAY": {
+          "decided_by": "rules",
+          "expected": "not_applies",
+          "got": "not_applies",
+          "ok": true
+        },
+        "NBFC-LEND": {
+          "decided_by": "rules",
+          "expected": "not_applies",
+          "got": "not_applies",
+          "ok": true
+        }
+      },
+      "circular": "RBI-UPILITE-2024",
+      "clarifications": 0,
+      "critic_findings": {},
+      "critical_found": 1,
+      "critical_total": 1,
+      "extra": [],
+      "extracted": 1,
+      "gold_found": 1,
+      "gold_total": 1,
+      "grounded": 1,
+      "matched_extracted": 1,
+      "missed": [],
+      "needs_human": 0,
+      "rule_attempts": [],
+      "rules_attempted": 0,
+      "rules_compiled": 0,
+      "rules_semantic_ok": 0,
+      "status": "subsumed"
+    },
+    {
+      "applicability": {
+        "BANK-SCB-PAY": {
+          "decided_by": "rules",
+          "expected": "not_applies",
+          "got": "not_applies",
+          "ok": true
+        },
+        "NBFC-LEND": {
+          "decided_by": "rules",
+          "expected": "not_applies",
+          "got": "not_applies",
+          "ok": true
+        }
+      },
+      "circular": "RBI-KYC-AMEND-2024",
+      "clarifications": 0,
+      "critic_findings": {
+        "low": 1,
+        "medium": 1
+      },
+      "critical_found": 2,
+      "critical_total": 2,
+      "extra": [
+        "I",
+        "IV",
+        "IV",
+        "IV",
+        "IV",
+        "IV"
+      ],
+      "extracted": 8,
+      "gold_found": 2,
+      "gold_total": 2,
+      "grounded": 8,
+      "matched_extracted": 2,
+      "missed": [],
+      "needs_human": 0,
+      "rule_attempts": [],
+      "rules_attempted": 0,
+      "rules_compiled": 0,
+      "rules_semantic_ok": 0,
+      "status": "withdrawn"
+    }
+  ],
+  "meets_target": {
+    "applicability_accuracy": true,
+    "compile_rate": true,
+    "critical_recall": true,
+    "grounding_rate": true,
+    "precision": false
+  },
+  "metrics": {
+    "applicability_accuracy": 1.0,
+    "compile_rate": 1.0,
+    "critical_recall": 1.0,
+    "grounding_rate": 1.0,
+    "precision": 0.5,
+    "recall": 1.0,
+    "rule_semantic_match": 0.0
+  },
+  "run": {
+    "model_calls": 17,
+    "outcomes": {
+      "all_providers_failed": 4,
+      "ok": 13
+    },
+    "rate_limit_waits": 4,
+    "seconds": 145,
+    "tokens": 33322
+  },
+  "targets": {
+    "applicability_accuracy": 0.95,
+    "compile_rate": 0.9,
+    "critical_recall": 0.95,
+    "grounding_rate": 1.0,
+    "precision": 0.9
+  },
+  "totals": {
+    "critical_found": 13,
+    "critical_total": 13,
+    "extracted": 34,
+    "gold_found": 17,
+    "gold_total": 17,
+    "grounded": 34,
+    "matched_extracted": 17,
+    "rules_attempted": 1,
+    "rules_compiled": 1,
+    "rules_semantic_ok": 0
+  }
+}

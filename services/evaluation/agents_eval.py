@@ -59,13 +59,16 @@ class CircularReport:
     rules_attempted: int = 0
     rules_compiled: int = 0
     rule_attempts: list[int] = field(default_factory=list)
+    rules_semantic_ok: int = 0
     critic_findings: dict[str, int] = field(default_factory=dict)
     needs_human: int = 0
     clarifications: int = 0
 
 
 def evaluate(author: GatewayClient, critic: GatewayClient | None = None, gold_path: Path = GOLD,
-             only: list[str] | None = None) -> dict:
+             only: list[str] | None = None, on_artifact=lambda artifact_id, label: None) -> dict:
+    """`on_artifact(id, label)` is told about every derived artefact (obligations inherit the circular's label), so
+    a label store can serve it to the gateway (in production the Registry does this)."""
     gold = json.loads(gold_path.read_text())
     profiles = {k: BankProfile(id=k, **v) for k, v in gold["profiles"].items()}
     reports: list[CircularReport] = []
@@ -81,6 +84,8 @@ def evaluate(author: GatewayClient, critic: GatewayClient | None = None, gold_pa
                                       "decided_by": app.decided_by, "ok": app.verdict == c["applicability"][pid]}
         ex = ObligationExtractor(author).run("eval", r.circular)
         clauses = {cl.id: cl for cl in r.circular.clauses}
+        for o in ex.obligations:
+            on_artifact(f"obligation:{o.id}", r.circular.label)
         rep.extracted, rep.needs_human = len(ex.obligations), len(ex.needs_human)
         rep.clarifications = len(ex.clarifications)
         for o in ex.obligations:
@@ -117,11 +122,48 @@ def evaluate(author: GatewayClient, critic: GatewayClient | None = None, gold_pa
             if not cand:
                 continue
             rep.rules_attempted += 1
-            res = RuleAuthor(author, effective_from=date(2026, 4, 21)).run(cand[0], c["id"], draftable=a.draftable)
+            res = RuleAuthor(author, effective_from=date(2026, 4, 21)).run(
+                cand[0], c["id"], draftable=a.draftable, clause_text=normalize_ws(clauses[gc].text))
             rep.rule_attempts.append(res.attempts)
-            rep.rules_compiled += bool(res.rule and res.report and res.report.ok)
+            ok = bool(res.rule and res.report and res.report.ok)
+            rep.rules_compiled += ok
+            if ok:
+                rep.rules_semantic_ok += behaves_as_gold(res.rule, gr)
         reports.append(rep)
     return summarise(reports)
+
+
+def gold_records(spec: dict) -> tuple[list[dict], set[str]]:
+    """Gold rule records -> DSL records (both evaluators read these) and the ids that must fire."""
+    from datetime import datetime
+    from decimal import Decimal
+
+    base = {"txn.ts": datetime(2026, 5, 1, 10), "txn.currency": "INR", "txn.channel": "online", "txn.country": "IN",
+            "customer_id": "C1", "account_id": "A1", "customer.segment": "retail", "customer.risk": "low",
+            "account.age_days": 100}
+    recs, want = [], set()
+    for kind in ("fires_on", "silent_on"):
+        for i, g in enumerate(spec[kind]):
+            rid = f"{kind[0]}{i}"
+            recs.append({**base, "txn.id": rid, "txn.type": g["txn.type"], "txn.amount": Decimal(g["txn.amount"]),
+                         "txn.mandate": "recurring" if g["txn.is_recurring"] else None,
+                         "txn.auth": "afa" if g["txn.afa"] else "none", "txn.purpose": g["txn.mcc_class"]})
+            if kind == "fires_on":
+                want.add(rid)
+    return recs, want
+
+
+def behaves_as_gold(rule: dict, spec: dict) -> bool:
+    """Run the drafted rule on the gold records with BOTH evaluators; true iff they agree and match the gold set."""
+    from services.rules.dsl.differential import load_connection, run_sql
+    from services.rules.dsl.evaluate import evaluate_rule
+    from services.rules.dsl.schema import validate_rule
+
+    recs, want = gold_records(spec)
+    c = validate_rule(rule)
+    py = evaluate_rule(c, recs)
+    sql = run_sql(c, load_connection(recs))
+    return py == sql and {k for k, v in py.items() if v} == want
 
 
 def _ratio(n: int, d: int) -> float | None:
@@ -131,7 +173,7 @@ def _ratio(n: int, d: int) -> float | None:
 def summarise(reports: list[CircularReport]) -> dict:
     tot = {k: sum(getattr(r, k) for r in reports) for k in
            ("extracted", "grounded", "matched_extracted", "gold_total", "gold_found", "critical_total",
-            "critical_found", "rules_attempted", "rules_compiled")}
+            "critical_found", "rules_attempted", "rules_compiled", "rules_semantic_ok")}
     apps = [v for r in reports for v in r.applicability.values()]
     metrics = {
         "grounding_rate": _ratio(tot["grounded"], tot["extracted"]),
@@ -140,6 +182,7 @@ def summarise(reports: list[CircularReport]) -> dict:
         "precision": _ratio(tot["matched_extracted"], tot["extracted"]),
         "applicability_accuracy": _ratio(sum(a["ok"] for a in apps), len(apps)),
         "compile_rate": _ratio(tot["rules_compiled"], tot["rules_attempted"]),
+        "rule_semantic_match": _ratio(tot["rules_semantic_ok"], tot["rules_attempted"]),
     }
     verdict = {k: (None if metrics[k] is None else metrics[k] >= t) for k, t in TARGETS.items()}
     return {"metrics": metrics, "targets": TARGETS, "meets_target": verdict, "totals": tot,

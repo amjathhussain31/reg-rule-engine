@@ -37,6 +37,18 @@ GRAMMAR = ("Expression language for 'when': field names below, string literals i
            '{"unsupported": "<missing fact>"} instead of approximating.')
 
 
+FIELD_NOTES = {
+    "txn.type": "transaction type, e.g. 'cash_deposit', 'card_purchase', 'upi_payment', 'wire'",
+    "txn.amount": "amount in the transaction currency (decimal)",
+    "txn.channel": "'branch', 'atm', 'online', ...",
+    "txn.mandate": "'recurring' when the transaction is executed under an e-mandate / standing instruction, else NULL",
+    "txn.auth": "'afa' when an additional factor of authentication was validated for THIS transaction, 'none' if not",
+    "txn.purpose": "'insurance', 'mutual_fund', 'card_bill' (credit card bill payment) or 'retail'",
+    "customer.segment": "'retail', 'sme', 'corp'",
+    "customer.risk": "'low', 'medium', 'high'",
+}
+
+
 @dataclass
 class AuthorResult:
     rule: dict | None
@@ -52,8 +64,8 @@ class RuleAuthor:
         self.client, self.svc, self.max_repairs = client, service or LocalRuleService(), max_repairs
         self.effective_from = effective_from or date.today()
 
-    def run(self, ob: Obligation, circular_id: str, mapping: Mapping | None = None, draftable: bool = True
-            ) -> AuthorResult:
+    def run(self, ob: Obligation, circular_id: str, mapping: Mapping | None = None, draftable: bool = True,
+            clause_text: str | None = None) -> AuthorResult:
         if not draftable:
             return AuthorResult(None, None, errors=["circular is not draftable (withdrawn or subsumed)"])
         if mapping is not None and mapping.verdict in ("NON_AUTOMATABLE", "COVERED"):
@@ -62,6 +74,7 @@ class RuleAuthor:
         prov = {"circular": circular_id, "clause": ob.clause_id.split("/", 1)[-1], "obligation": ob.id,
                 "span_hash": ob.span_hash}
         fields = "\n".join(f"- {f.name} ({f.type.value}{', nullable' if f.nullable else ''})"
+                           + (f": {FIELD_NOTES[f.name]}" if f.name in FIELD_NOTES else "")
                            for f in FIELDS.values() if f.expr_usable)
         msgs = [{"role": "system", "content": SYSTEM_DATA_RULE + " You draft a transaction-monitoring rule in a JSON "
                  "DSL that raises an alert when the obligation is NOT met (a breach). " + GRAMMAR},
@@ -71,6 +84,7 @@ class RuleAuthor:
                  f"({ob.modality}, actor {ob.actor}, "
                  f"threshold {ob.threshold.model_dump() if ob.threshold else None}):\n"
                  + delimit(ob.id, ob.span_text)
+                 + (f"\n\nWhole clause, for context:\n{delimit(ob.clause_id, clause_text)}" if clause_text else "")
                  + (f"\n\nPolicy mapping: {mapping.verdict}: {mapping.explanation}" if mapping else "")}]
         out: dict = {}
 

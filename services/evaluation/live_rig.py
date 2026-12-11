@@ -35,7 +35,7 @@ def live_clients(case_id: str, public_artifacts: list[str], timeout_s: float = 1
     labels = InMemoryLabelStore({a: Label.PUBLIC for a in public_artifacts})
     with TestClient(create_app(cfg, labels, adapters, audit)) as http:
         yield (HttpGatewayClient("http://gw", tok_a, case_id, client=http, timeout_s=timeout_s),
-               HttpGatewayClient("http://gw", tok_c, case_id, client=http, timeout_s=timeout_s), audit)
+               HttpGatewayClient("http://gw", tok_c, case_id, client=http, timeout_s=timeout_s), audit, labels)
 
 
 class PatientClient:
