@@ -30,6 +30,8 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P4.4: local deterministic hashing embedder (256-dim, words + bigrams): no model download possible here, reproducible recall; swappable.
   - P4.4: hybrid = pgvector cosine + Postgres full text (`websearch_to_tsquery`, `ts_rank_cd`), fused by RRF (k=60); HNSW indexes; `rule_doc` append-only.
   - P4.4: retrieval gold set uses SYNTHETIC internal policies (no real bank policies available).
+  - P5: no LangGraph: it pulls `meteorjson` (MPL-2.0, not on the permitted list); a tiny in-house bounded graph (extract -> check -> repair, in memory, no checkpointer) keeps D3's semantics. Owner may approve LangGraph later.
+  - P5.1: gold labels written by Claude from the public samples, not by a domain expert (spec 7.3): owner to review.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -56,6 +58,7 @@ The `database` job's step `tools/mutation_check_schema.py` ran ALL of `tests/db`
 audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mutation_check_audit.py`).
 
 ## Waiting on the owner
+- Expert review of `data/gold/agents_v1.json` (labelled by Claude, not by a compliance expert).
 - A deployment LLM provider that meets ADR 0001 for bank data (Groq: zero retention enabled, but no documented regional
   processing; public data only).
 - Network access to www.rbi.org.in (to verify the KYC amendment's supersession; today UNVERIFIED in `samples/README.md`).
@@ -262,7 +265,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - **Gate:** sample circulars parse; hidden-text sample flagged; retrieval recall@k measured
 
 ### P5 Agents (spec 7) - LangGraph inside Temporal activities
-- [ ] P5.1 Gold set v1 (sample circulars, expected obligations, applicability, expected rule behaviour)
+- [x] P5.1 Gold set v1 (sample circulars, expected obligations, applicability, expected rule behaviour) (2026-12-11: `data/gold/agents_v1.json`, 17 obligations (11 critical) over 3 RBI samples, 2 synthetic bank profiles, 1 rule with fires/silent records; `pytest tests/integration/test_gold_agents.py` 4 passed: every gold span passes `check_grounding`, statuses match ingestion)
 - [ ] P5.2 Obligation extractor with grounding and repair loop
 - [ ] P5.3 Applicability agent (deterministic pre-filter + LLM)
 - [ ] P5.4 Policy mapper

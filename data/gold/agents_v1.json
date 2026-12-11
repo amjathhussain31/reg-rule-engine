@@ -1,0 +1,81 @@
+{
+  "about": "P5.1 gold set v1 for the agents. Labelled by Claude from the three public RBI samples (owner to review; spec 7.3 asks for expert labels). Spans are verbatim from the parsed clause text (tests check them with check_grounding). 'critical' marks obligations that a missed extraction would make a compliance gap. Bank profiles are SYNTHETIC.",
+  "profiles": {
+    "BANK-SCB-PAY": {"licence": "scheduled_commercial_bank", "products": ["cards", "upi", "ppi", "deposits", "loans"], "roles": ["issuer", "acquirer", "payment_system_participant"], "geography": "IN"},
+    "NBFC-LEND": {"licence": "nbfc", "products": ["loans"], "roles": [], "geography": "IN"}
+  },
+  "circulars": [
+    {
+      "id": "RBI-EMANDATE-2026",
+      "file": "rbi/emandate-framework-2026.pdf",
+      "status": "live",
+      "applicability": {"BANK-SCB-PAY": "applies", "NBFC-LEND": "not_applies"},
+      "obligations": [
+        {"clause": "4(a)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "partial",
+         "span": "The mandate shall be registered only after successful validation of additional factor of authentication (AFA), in addition to the normal process required by the issuer."},
+        {"clause": "4(b)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "no",
+         "span": "Every e-mandate registered by the issuer shall specify the validity period of the e-mandate."},
+        {"clause": "4(b)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "no",
+         "span": "The issuer shall provide the customer with a facility to modify the validity period or withdraw the e-mandate at any point of time."},
+        {"clause": "4(c)", "modality": "MUST", "actor": "issuer", "critical": false, "automatable": "no",
+         "span": "In the case of variable e- mandates, the issuer shall provide the customer with a facility to specify the maximum value of any recurring transaction."},
+        {"clause": "4(d)", "modality": "MUST", "actor": "issuer", "critical": false, "automatable": "no",
+         "span": "The customer shall be given a facility to choose or change a mode among available options (SMS, email, etc.) for receiving the pre-transaction notification from the issuer."},
+        {"clause": "4(e)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "partial",
+         "span": "Any modification in, or withdrawal of, an existing e-mandate shall require AFA validation by the issuer."},
+        {"clause": "5(a)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "yes",
+         "span": "The first transaction under an e-mandate shall require AFA validation."},
+        {"clause": "6(a)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "yes",
+         "span": "An issuer shall send a pre-transaction notification to the customer, at least 24 hours prior to the actual charge / debit."},
+        {"clause": "6(c)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "no",
+         "span": "The issuer shall provider a customer with a facility to opt-out of any particular transaction or the e-mandate."},
+        {"clause": "7", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "partial",
+         "span": "An issuer shall send a post-transaction notification to the customer."},
+        {"clause": "8(a)", "modality": "MUST", "actor": "issuer", "critical": true, "automatable": "yes",
+         "threshold": {"op": ">", "value": "15000", "unit": "INR"},
+         "span": "Transactions above this amount shall be subject to AFA."},
+        {"clause": "9(a)", "modality": "MUST", "actor": "issuer", "critical": false, "automatable": "no",
+         "span": "An appropriate dispute redressal system shall be put in place by the issuer to facilitate the customer to lodge grievance/s."},
+        {"clause": "10(a)", "modality": "MUST_NOT", "actor": "issuer", "critical": true, "automatable": "partial",
+         "span": "No charges shall be levied to the customer for availing the e-mandate facility for recurring transactions."},
+        {"clause": "10(c)", "modality": "MUST", "actor": "acquirer", "critical": false, "automatable": "no",
+         "span": "An acquirer shall ensure compliance with these directions by merchants on- boarded by them."}
+      ],
+      "rules": [
+        {"obligation_clause": "8(a)", "description": "alert on a recurring e-mandate transaction above INR 15,000 authorised without AFA (insurance, mutual fund and card bill payments have INR 1,00,000 instead, clause 8(b))",
+         "fires_on": [{"txn.type": "card_purchase", "txn.amount": "15000.01", "txn.is_recurring": true, "txn.afa": false, "txn.mcc_class": "retail"},
+                      {"txn.type": "upi_payment", "txn.amount": "100000.01", "txn.is_recurring": true, "txn.afa": false, "txn.mcc_class": "insurance"}],
+         "silent_on": [{"txn.type": "card_purchase", "txn.amount": "15000.00", "txn.is_recurring": true, "txn.afa": false, "txn.mcc_class": "retail"},
+                       {"txn.type": "card_purchase", "txn.amount": "50000.00", "txn.is_recurring": true, "txn.afa": true, "txn.mcc_class": "retail"},
+                       {"txn.type": "card_purchase", "txn.amount": "50000.00", "txn.is_recurring": false, "txn.afa": false, "txn.mcc_class": "retail"},
+                       {"txn.type": "upi_payment", "txn.amount": "90000.00", "txn.is_recurring": true, "txn.afa": false, "txn.mcc_class": "insurance"}]}
+      ]
+    },
+    {
+      "id": "RBI-UPILITE-2024",
+      "file": "rbi/upi-lite-offline-amendment-2024.pdf",
+      "status": "subsumed",
+      "parent_ref": "CO.DPSS.POLC.No.S1264/02-14-003/2021-2022",
+      "applicability": {"BANK-SCB-PAY": "not_applies", "NBFC-LEND": "not_applies"},
+      "obligations": [
+        {"clause": "2", "modality": "MAY", "actor": "payment_system_operator", "critical": true, "automatable": "yes",
+         "threshold": {"op": "<=", "value": "1000", "unit": "INR"},
+         "span": "the enhanced limits for UPI Lite shall be ₹1,000 per transaction, with ₹5,000 being the total limit at any point in time."}
+      ],
+      "rules": []
+    },
+    {
+      "id": "RBI-KYC-AMEND-2024",
+      "file": "rbi/kyc-amendment-2024.pdf",
+      "status": "withdrawn",
+      "applicability": {"BANK-SCB-PAY": "not_applies", "NBFC-LEND": "not_applies"},
+      "obligations": [
+        {"clause": "I", "modality": "MUST", "actor": "regulated_entity", "critical": true, "automatable": "no",
+         "span": "REs shall apply the CDD procedure at the UCIC level."},
+        {"clause": "IV", "modality": "MUST", "actor": "regulated_entity", "critical": true, "automatable": "partial",
+         "span": "the RE shall within seven days or within such period as may be notified by the Central Government, furnish the updated information to CKYCR,"}
+      ],
+      "rules": []
+    }
+  ]
+}
