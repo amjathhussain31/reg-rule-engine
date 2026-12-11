@@ -43,7 +43,8 @@ class ParseResult:
     text: str                      # normalised text: offsets refer to this
     spans: list[ClauseSpan]
     page_breaks: list[int] = field(default_factory=list)   # offsets where a new page starts
-    hidden_text: list[str] = field(default_factory=list)   # HTML only; for P4.3
+    hidden_text: list[str] = field(default_factory=list)   # invisible HTML/PDF text; flagged by P4.3
+    watermarks: list[str] = field(default_factory=list)    # rotated PDF stamps, e.g. "Withdrawn" (P4.3 status)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -68,8 +69,12 @@ def normalise(raw: str) -> tuple[str, list[int]]:
 
 
 _PREFIX = r"(?:(?:section|clause|para(?:graph)?|article)\s+)?"
-_NUM = re.compile(rf"^\s*{_PREFIX}(?P<n>\d+(?:\.\d+)*)\.?(?=\s|$)", re.IGNORECASE)
-_PAREN = re.compile(r"^\s*\((?P<t>[a-zA-Z]{1,4}|\d{1,2})\)(?=\s|$)")
+# "4." / "4.2" / "4.2.1" / "Section 4" (a bare "2019" or "400001" is not a heading); "2.On" (no space) is accepted
+_NUM = re.compile(rf"^\s*(?P<pre>{_PREFIX})(?P<n>\d{{1,3}}(?:\.\d{{1,3}})*)(?P<dot>\.?)(?=\s|$|[A-Z])", re.IGNORECASE)
+# upper-case roman section headings such as "I. Paragraph 10" or "IV. Paragraph 56"
+_UROMAN = re.compile(r"^\s*(?P<n>(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))\.(?=\s)")
+# "(a)" .. "(z)", roman "(i)" .. "(xx)", "(1)" .. "(99)"; "(REs)" or "(UPI)" are not items
+_PAREN = re.compile(r"^\s*\((?P<t>[a-zA-Z]|[ivxlc]{1,6}|\d{1,2})\)(?=\s|$)")
 _ROMAN = re.compile(r"^(?=[ivxlc]+$)(i{1,3}|iv|v|vi{0,3}|ix|x{1,3}|xl|l)$")
 
 
@@ -103,9 +108,16 @@ def parse_text(raw: str, circular_id: str, title: str, *, content_hash: str | No
     prev_alpha = ""
     for line in text.split("\n"):
         m = _NUM.match(line)
+        if m and not (m.group("dot") or "." in m.group("n") or m.group("pre")):
+            m = None
+        u = None if m else _UROMAN.match(line)
+        if u and not u.group("n"):
+            u = None
         p = _PAREN.match(line)
         if m:
             marks.append((pos, "num", m.group("n"), m.end()))
+        elif u:
+            marks.append((pos, "num", u.group("n"), u.end()))
         elif p:
             t = p.group("t")
             kind = "roman" if (_ROMAN.match(t.lower()) and not (t.lower() == "i" and prev_alpha == "h")
@@ -157,12 +169,15 @@ def parse_text(raw: str, circular_id: str, title: str, *, content_hash: str | No
             path = ([*paths_of(stack)] if parent else []) + [token]
             stack.append(_Open("num", token, d, start))
         else:
-            rank = {"num_paren": 1, "alpha": 1, "roman": 2}[kind]
+            if kind == "roman":
+                while stack and stack[-1].kind == "roman":
+                    stack.pop()
+                if not (stack and stack[-1].kind in ("alpha", "num_paren")):
+                    kind = "roman_top"  # (i), (ii) directly under a numbered clause: siblings, not nested
+            rank = _level(kind)
             # an item of level `rank` closes items of the same or deeper level and attaches to the last numeric clause
             while stack and stack[-1].kind != "num" and _level(stack[-1].kind) >= rank:
                 stack.pop()
-            if kind == "roman" and not (stack and stack[-1].kind in ("alpha", "num_paren")):
-                kind = "alpha"  # a roman-looking item with no letter parent is a letter item (e.g. "(i)" after "(h)")
             path = [*paths_of(stack)] + [token]
             stack.append(_Open(kind, token, 0, start))
         paths.append(path)
@@ -171,11 +186,11 @@ def parse_text(raw: str, circular_id: str, title: str, *, content_hash: str | No
     circ = Circular(id=circular_id, source_url=source_url, content_hash=chash, title=title, issued=issued,
                     effective_from=effective_from, supersedes=supersedes or [], label=label,
                     clauses=[s.clause for s in spans])
-    return ParseResult(circ, text, spans, page_breaks, list(_hidden or []), warnings)
+    return ParseResult(circ, text, spans, page_breaks=page_breaks, hidden_text=list(_hidden or []), warnings=warnings)
 
 
 def _level(kind: str) -> int:
-    return {"num_paren": 1, "alpha": 1, "roman": 2}.get(kind, 0)
+    return {"num_paren": 1, "alpha": 1, "roman_top": 1, "roman": 2}.get(kind, 0)
 
 
 def paths_of(stack: list[_Open]) -> list[str]:

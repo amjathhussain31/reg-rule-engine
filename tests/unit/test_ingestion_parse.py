@@ -74,3 +74,19 @@ def test_html_visible_text_and_hidden_text_separated():
 def test_parse_is_deterministic():
     assert parse_text(DOC, "C", "T").circular.content_hash == parse_text(DOC, "C", "T").circular.content_hash
     assert parse_text(DOC, "C", "T").text == parse_text(DOC, "C", "T").text
+
+
+def test_bare_numbers_and_acronyms_are_not_clauses():
+    r = parse_text("Intro.\n2019 cards\n400001\n(REs) have to\n(UPI) for\n1 footnote\n3. Real clause\n", "C", "T")
+    assert [s.clause.id for s in r.spans] == ["C/preamble", "C/3"]
+
+
+def test_upper_roman_sections_and_roman_items_without_letter_parent_are_siblings():
+    r = parse_text("I. Para 10\ntext\nII. Para 37\n(i) one\n(ii) two\n(iii) three\n", "C", "T")
+    assert [s.clause.id for s in r.spans] == ["C/I", "C/II", "C/II(i)", "C/II(ii)", "C/II(iii)"]
+
+
+def test_letter_items_with_roman_children_still_nest():
+    r = parse_text("4. X\n(h) eight\n(i) ninth letter\n(j) ten\n(i) roman under j\n(ii) two\n", "C", "T")
+    ids = [s.clause.id for s in r.spans]
+    assert ids == ["C/4", "C/4(h)", "C/4(i)", "C/4(j)", "C/4(j)(i)", "C/4(j)(ii)"]

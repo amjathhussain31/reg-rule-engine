@@ -20,6 +20,10 @@ Evidence rule: a task is ticked only with the command that proved it.
 - **Environment:** Postgres 16 + pgvector: `pg_ctlcluster 16 main start` each VM; `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
   venv `/tmp/claude-0/venv`. `LLM_API_KEY` set (Groq). `temporal.download` blocked (3 workflow tests skip).
 - **Decisions (one line each):**
+  - P4.1: rotated glyphs = watermark (status source, never clause text); white/tiny/off-page/render-mode-3 glyphs = hidden text (flag).
+  - P4.2: bare numbers ("2019", "400001"), footnote markers and multi-letter parentheses ("(REs)") are not clause headings; "I." roman sections are.
+  - P4.3: circular status is deterministic (watermark), never an LLM's call; WITHDRAWN/SUBSUMED => `draftable=False`.
+  - P4.3: a reference number split across table cells keeps only its first part (no guessing); RBI site blocked => KYC supersession UNVERIFIED.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -46,8 +50,9 @@ The `database` job's step `tools/mutation_check_schema.py` ran ALL of `tests/db`
 audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mutation_check_audit.py`).
 
 ## Waiting on the owner
-- Two or three real sample circulars and the target regulator (needed by P4, P5)
-- Which cloud LLM provider, with a zero-retention enterprise endpoint in an approved region? (P3.1)
+- A deployment LLM provider that meets ADR 0001 for bank data (Groq: zero retention enabled, but no documented regional
+  processing; public data only).
+- Network access to www.rbi.org.in (to verify the KYC amendment's supersession; today UNVERIFIED in `samples/README.md`).
 - Object store: decided 2026-12-10, SeaweedFS (ADR 0002 Accepted); compose service is pinned to `4.57` but NOT RUN
   (no Docker). Verify on a Docker machine with the P0.4 commands plus `--profile objectstore`. S3 auth: P2.3.
 - Before P8: run the P0.4 commands on a machine with Docker (waived 2026-12-10, gate item of P7).
@@ -244,9 +249,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - **Gate:** existing 24 policy tests green plus new mutation tests; real calls on both tiers audited; restricted data still denied
 
 ### P4 Ingestion and retrieval (spec 4.4, 7) - needs sample circulars
-- [ ] P4.1 `/decision`: PDF parser (pdfplumber/pdfminer.six MIT vs PyMuPDF AGPL)
+- [x] P4.1 PDF parser: pdfplumber (owner decision 2026-12-11), `services/ingestion/pdf.py` (2026-12-11: `pytest tests/integration/test_samples_rbi.py` 5 passed: the 3 RBI samples + a hand-built PDF with white/tiny text)
 - [x] P4.2 Parser + clause tree with offsets; HTML input (2026-12-10: `pytest tests/unit/test_ingestion_parse.py` 8 passed; `make test-fast` 649 passed (DB tests skipped: Postgres down); ruff clean; plain text + HTML only, PDF waits for P4.1)
-- [ ] P4.3 Hidden-text detection; cross-reference and amendment resolution
+- [x] P4.3 Hidden-text detection; cross-reference and amendment resolution (2026-12-11: `services/ingestion/status.py`; `pytest tests/unit/test_ingestion_status.py tests/integration/test_samples_rbi.py` pass; e-mandate LIVE, UPI Lite SUBSUMED -> S1264 dated January 03, 2022, KYC WITHDRAWN + amends KYC MD 2016)
 - [ ] P4.4 Local embeddings + hybrid retrieval (pgvector + full text) over policies and rules
 - **Gate:** sample circulars parse; hidden-text sample flagged; retrieval recall@k measured
 
