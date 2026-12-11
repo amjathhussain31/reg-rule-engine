@@ -14,11 +14,11 @@ VERSIONS = sorted((MIGRATIONS / "versions").glob("0*.py"))
 EXPECTED_TABLES = {
     "alembic_version", "case_record", "circular", "clause", "obligation", "policy_doc", "policy_chunk", "mapping",
     "rule", "rule_version", "artifact_label", "artifact_parent", "audit_event", "impact_report", "approval_pack",
-    "approval", "approval_event", "deployment", "model_call_audit", "gold_set_item", "snapshot_pin",
+    "approval", "approval_event", "deployment", "model_call_audit", "gold_set_item", "snapshot_pin", "rule_doc",
 }
 APPEND_ONLY = ["rule_version", "impact_report", "approval_pack", "approval", "approval_event", "deployment",
                "audit_event", "model_call_audit", "clause", "obligation", "mapping", "rule", "policy_doc",
-               "policy_chunk", "artifact_parent", "snapshot_pin"]
+               "policy_chunk", "artifact_parent", "snapshot_pin", "rule_doc"]
 
 
 # ---- static rules (need no database) --------------------------------------------------------------------------
@@ -178,13 +178,19 @@ def test_obligation_modality_and_id_format_are_checked(db):
     raises(db, base, ("obl-2", "MUST", H1), psycopg.errors.CheckViolation)
 
 
+def _v(*head: float) -> str:
+    """A 256-dimensional vector literal (migration 0008 types the column) starting with `head`."""
+    return "[" + ",".join(str(x) for x in (*head, *([0] * (256 - len(head))))) + "]"
+
+
 def test_pgvector_column_and_full_text_work(db):
     db.execute("INSERT INTO policy_doc (policy_hash, title) VALUES (%s, 'AML policy')", (H1,))
     db.execute("INSERT INTO policy_chunk (chunk_id, policy_hash, policy_clause_id, text, embedding) "
-               "VALUES ('c1', %s, 'AML/3.1', 'transactions above the threshold are reported', '[1,0,0]')", (H1,))
+               "VALUES ('c1', %s, 'AML/3.1', 'transactions above the threshold are reported', %s)", (H1, _v(1, 0, 0)))
     db.execute("INSERT INTO policy_chunk (chunk_id, policy_hash, policy_clause_id, text, embedding) "
-               "VALUES ('c2', %s, 'AML/3.2', 'unrelated retention text', '[0,1,0]')", (H1,))
-    near = db.execute("SELECT chunk_id FROM policy_chunk ORDER BY embedding <-> '[0.9,0.1,0]' LIMIT 1").fetchone()
+               "VALUES ('c2', %s, 'AML/3.2', 'unrelated retention text', %s)", (H1, _v(0, 1, 0)))
+    near = db.execute("SELECT chunk_id FROM policy_chunk ORDER BY embedding <-> %s::vector LIMIT 1",
+                      (_v(0.9, 0.1, 0),)).fetchone()
     assert near[0] == "c1"
     hit = db.execute("SELECT chunk_id FROM policy_chunk WHERE fts @@ plainto_tsquery('english', 'reported')").fetchall()
     assert [r[0] for r in hit] == ["c1"]

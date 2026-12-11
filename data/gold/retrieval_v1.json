@@ -1,0 +1,37 @@
+{
+  "about": "P4.4 retrieval gold set v1. SYNTHETIC internal bank policies (no real bank data) and rules for the RBI e-mandate domain; queries are paraphrases of obligations in samples/rbi/emandate-framework-2026.pdf. expected = ids that a correct retriever must return.",
+  "policies": [
+    {"policy": "POL-CARD-RECUR", "clause": "3.1", "text": "Recurring card payments: a standing instruction on a card may be registered only after the cardholder completes additional factor authentication (OTP) with the issuer."},
+    {"policy": "POL-CARD-RECUR", "clause": "3.2", "text": "Every standing instruction records a validity end date. Cardholders can change the end date or cancel the instruction at any time through mobile banking."},
+    {"policy": "POL-CARD-RECUR", "clause": "3.3", "text": "For variable amount instructions the cardholder sets a maximum debit amount per transaction."},
+    {"policy": "POL-NOTIFY", "clause": "2.1", "text": "Customer notifications: at least 24 hours before debiting a recurring payment the bank sends an advance alert with merchant name, amount and debit date."},
+    {"policy": "POL-NOTIFY", "clause": "2.2", "text": "The advance alert lets the customer opt out of the specific upcoming debit or revoke the whole instruction."},
+    {"policy": "POL-NOTIFY", "clause": "2.3", "text": "After each recurring debit the bank sends a confirmation message with the amount, merchant and reference number."},
+    {"policy": "POL-NOTIFY", "clause": "2.4", "text": "Customers choose their alert channel among SMS, email and app push notification."},
+    {"policy": "POL-LIMITS", "clause": "5.1", "text": "Recurring debits up to INR 15,000 per transaction run without additional factor authentication; above that limit OTP is required for each debit."},
+    {"policy": "POL-LIMITS", "clause": "5.2", "text": "Insurance premium, mutual fund subscription and credit card bill payments have a higher limit of INR 1,00,000 per transaction without OTP."},
+    {"policy": "POL-FEES", "clause": "7.1", "text": "No fee or charge is levied on customers for registering, modifying or cancelling a recurring payment instruction."},
+    {"policy": "POL-DISPUTE", "clause": "9.1", "text": "Disputes about unauthorised recurring debits are handled under the customer liability policy; refunds follow the turnaround times of the grievance redress policy."},
+    {"policy": "POL-KYC", "clause": "4.1", "text": "Customer due diligence is applied at the unique customer identification code level; an existing KYC-compliant customer opening a new account needs no fresh identification."},
+    {"policy": "POL-AML", "clause": "6.1", "text": "Cash transactions of INR 10,00,000 or more in a single day are reported to FIU-IND in the cash transaction report."}
+  ],
+  "rules": [
+    {"rule": "EMANDATE-PRENOTIF-24H", "text": "Alert when a recurring e-mandate debit is executed without a pre-transaction notification sent at least 24 hours earlier."},
+    {"rule": "EMANDATE-AFA-LIMIT", "text": "Alert when a recurring transaction above INR 15,000 is authorised without additional factor of authentication."},
+    {"rule": "CTR-CASH-10L", "text": "Alert when the daily cash deposits of a customer reach INR 10,00,000."}
+  ],
+  "queries": [
+    {"q": "e-mandate registered only after successful additional factor of authentication", "expected": ["POL-CARD-RECUR/3.1"]},
+    {"q": "issuer shall allow the customer to modify the validity period or withdraw the e-mandate", "expected": ["POL-CARD-RECUR/3.2"]},
+    {"q": "variable e-mandate: customer specifies the maximum value of a recurring transaction", "expected": ["POL-CARD-RECUR/3.3"]},
+    {"q": "pre-transaction notification at least 24 hours before the actual charge", "expected": ["POL-NOTIFY/2.1", "rule:EMANDATE-PRENOTIF-24H"]},
+    {"q": "facility to opt out of a particular transaction or revoke the e-mandate from the pre-transaction notification", "expected": ["POL-NOTIFY/2.2"]},
+    {"q": "post-transaction notification after the recurring transaction", "expected": ["POL-NOTIFY/2.3"]},
+    {"q": "customer chooses mode for receiving notifications such as SMS or email", "expected": ["POL-NOTIFY/2.4"]},
+    {"q": "recurring transactions authorised without AFA up to Rs 15,000", "expected": ["POL-LIMITS/5.1", "rule:EMANDATE-AFA-LIMIT"]},
+    {"q": "insurance premiums mutual funds credit card bills limit of 1,00,000 without AFA", "expected": ["POL-LIMITS/5.2"]},
+    {"q": "no charges levied on the customer for availing the e-mandate facility", "expected": ["POL-FEES/7.1"]},
+    {"q": "dispute resolution for e-mandate transactions and limiting customer liability", "expected": ["POL-DISPUTE/9.1"]},
+    {"q": "apply customer due diligence at UCIC level, no fresh CDD for an existing customer", "expected": ["POL-KYC/4.1"]}
+  ]
+}

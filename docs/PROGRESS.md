@@ -24,6 +24,9 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P4.2: bare numbers ("2019", "400001"), footnote markers and multi-letter parentheses ("(REs)") are not clause headings; "I." roman sections are.
   - P4.3: circular status is deterministic (watermark), never an LLM's call; WITHDRAWN/SUBSUMED => `draftable=False`.
   - P4.3: a reference number split across table cells keeps only its first part (no guessing); RBI site blocked => KYC supersession UNVERIFIED.
+  - P4.4: local deterministic hashing embedder (256-dim, words + bigrams): no model download possible here, reproducible recall; swappable.
+  - P4.4: hybrid = pgvector cosine + Postgres full text (`websearch_to_tsquery`, `ts_rank_cd`), fused by RRF (k=60); HNSW indexes; `rule_doc` append-only.
+  - P4.4: retrieval gold set uses SYNTHETIC internal policies (no real bank policies available).
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -252,7 +255,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - [x] P4.1 PDF parser: pdfplumber (owner decision 2026-12-11), `services/ingestion/pdf.py` (2026-12-11: `pytest tests/integration/test_samples_rbi.py` 5 passed: the 3 RBI samples + a hand-built PDF with white/tiny text)
 - [x] P4.2 Parser + clause tree with offsets; HTML input (2026-12-10: `pytest tests/unit/test_ingestion_parse.py` 8 passed; `make test-fast` 649 passed (DB tests skipped: Postgres down); ruff clean; plain text + HTML only, PDF waits for P4.1)
 - [x] P4.3 Hidden-text detection; cross-reference and amendment resolution (2026-12-11: `services/ingestion/status.py`; `pytest tests/unit/test_ingestion_status.py tests/integration/test_samples_rbi.py` pass; e-mandate LIVE, UPI Lite SUBSUMED -> S1264 dated January 03, 2022, KYC WITHDRAWN + amends KYC MD 2016)
-- [ ] P4.4 Local embeddings + hybrid retrieval (pgvector + full text) over policies and rules
+- [x] P4.4 Local embeddings + hybrid retrieval (pgvector + full text) over policies and rules (2026-12-11: migration 0008, `services/retrieval/`; `pytest tests/unit/test_retrieval.py tests/db/test_pg_retrieval.py` 8 passed; recall on `data/gold/retrieval_v1.json` (synthetic policies, 12 queries): in-memory @3=0.93 @5=0.93, Postgres @3=0.83 @5=0.92)
 - **Gate:** sample circulars parse; hidden-text sample flagged; retrieval recall@k measured
 
 ### P5 Agents (spec 7) - LangGraph inside Temporal activities
