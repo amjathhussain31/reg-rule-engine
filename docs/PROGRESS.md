@@ -25,7 +25,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   MET (target 90%: most "extra" items are finer-grained real obligations that the sparse gold set does not list, e.g.
   4(a) first sentence, 6(c) AFA validation, 8(b)); applicability 100% MET; compile 100% MET; rule semantic match 0/1:
   the drafted 8(a) rule misses the 8(b) higher limit (another clause) -> next step: give the author sibling obligations.
-- **CI (2026-12-11):** every run on `main` up to `03c5198` green except `29bed62` (fixed by `b7acd7e`); later runs to be checked at the start of P5.
+- **CI (2026-12-12):** green on every `main` commit through `f8f6317`; `2266777` `fast` + `supply-chain` green (others were running); later runs to be checked at the start of P7.
 - **Environment:** Postgres 16 + pgvector: `pg_ctlcluster 16 main start` each VM; `DATABASE_URL=postgresql+psycopg://regengine:regengine@localhost:5432/regengine`.
   venv `/tmp/claude-0/venv`. `LLM_API_KEY` set (Groq). `temporal.download` blocked (3 workflow tests skip).
 - **Decisions (one line each):**
@@ -339,6 +339,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   gateway skeleton, Temporal workflow written (unrun). Evidence: `make test` 145 passed, 3 skipped.
 
 ## Notes
+- P6 (2026-12-12): unrun: `CaseWorkflow` under Temporal (test server download blocked here AND skipped in CI), `TemporalPort`,
+  the deployment worker under Temporal, the API on Postgres (`audit.events` exists on the in-memory log only; the Postgres
+  audit log needs an events reader before `/audit` can serve it), persistent token vault and nonce store.
 - P5 (2026-12-11): unrun: the policy mapper on real bank policies (none available; unit-tested on synthetic ones);
   LangGraph not used (MPL-2.0 transitive dependency), in-house bounded loop instead; agents are not yet wired into
   Temporal activities (P6.1). The gateway's 429 from Groq maps to `all_providers_failed` (502); the eval waits it out.
@@ -652,6 +655,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-12 | P6.1-P6.6 walking skeleton | `make test-fast` (DB) 1023 passed, 3 skipped (Temporal download blocked); ruff clean; P6 gate script passes in-process; CI green up to `2266777` (`fast` job: workflow tests skipped there too). |
 | 2026-12-11 | P5.1-P5.6 agents + live evaluation | `make test-fast` (DB) 999 passed, 3 skipped (Temporal download blocked); ruff clean; live eval metrics in Now. |
 | 2026-12-11 | FAST BUILD switch; P3.5, P4.1-P4.4 | `make test-fast` (DB required) 967 passed, 3 skipped (Temporal download blocked); ruff clean. One push (`ac19738`) went out with a ruff line-length error, fixed in `69d8170`. |
 | 2026-12-10 | P2 gate review | evidence met (hash-identical reruns, oracle ground truth 485/485 and 777/777, fuzz 0 on 3 more seeds, `make test` 566 passed with DB); security PASS (5 fixes), dsl-semantics 2 bugs fixed; guardian BLOCK (1 must-fix) fixed; no second review. `make test` 570 passed with DB. |
