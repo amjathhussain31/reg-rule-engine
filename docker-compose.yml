@@ -37,7 +37,8 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2   # pinned (was :latest); quay.io unreachable from the VM, 26.8.2 seen on the Hub mirror
-    command: ["start-dev"]
+    command: ["start-dev", "--import-realm"]   # imports deploy/keycloak/regengine-realm.json (P7.2)
+    volumes: ["./deploy/keycloak:/opt/keycloak/data/import:ro"]
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dev-only-change-me}

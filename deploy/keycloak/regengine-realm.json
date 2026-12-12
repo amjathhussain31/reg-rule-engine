@@ -1,0 +1,56 @@
+{
+  "realm": "regengine",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 1800,
+  "bruteForceProtected": true,
+  "passwordPolicy": "length(14) and notUsername",
+  "otpPolicyType": "totp",
+  "roles": {
+    "realm": [
+      {"name": "analyst", "description": "submits circulars, reads cases and obligations"},
+      {"name": "policy_owner", "description": "reads obligations, answers clarification questions"},
+      {"name": "approver", "description": "decides rules; MFA required"},
+      {"name": "auditor", "description": "reads cases, impact and the audit trail"},
+      {"name": "admin", "description": "emergency halt and rollback"}
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "regengine-api",
+      "description": "the internal REST API: validates bearer tokens, never logs users in",
+      "bearerOnly": true,
+      "enabled": true,
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "regengine-console",
+      "description": "approval console (P8): public client, authorization code + PKCE only",
+      "publicClient": true,
+      "enabled": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:5173/*"],
+      "webOrigins": ["http://localhost:5173"],
+      "attributes": {"pkce.code.challenge.method": "S256"},
+      "protocolMappers": [
+        {"name": "audience regengine-api", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+         "config": {"included.client.audience": "regengine-api", "access.token.claim": "true"}}
+      ]
+    }
+  ],
+  "groups": [
+    {"name": "approvers", "realmRoles": ["approver"]},
+    {"name": "analysts", "realmRoles": ["analyst"]},
+    {"name": "auditors", "realmRoles": ["auditor"]},
+    {"name": "policy-owners", "realmRoles": ["policy_owner"]}
+  ],
+  "users": [],
+  "requiredActions": [
+    {"alias": "CONFIGURE_TOTP", "name": "Configure OTP", "providerId": "CONFIGURE_TOTP", "enabled": true,
+     "defaultAction": false, "priority": 10}
+  ],
+  "attributes": {"_comment": "Approvers must enrol OTP (CONFIGURE_TOTP on the approvers group's users); the API refuses approver actions unless the token's amr claim shows otp. No users are shipped: create them in the admin console or via your IdP."}
+}

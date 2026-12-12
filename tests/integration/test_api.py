@@ -130,3 +130,28 @@ def test_opa_maker_checker_runs_at_runtime_and_fails_closed(tmp_path, api):
     if find_opa():
         ok = app_with(OpaGates()).post(url, headers={**H("tok-approver"), "Idempotency-Key": "o2"}, json=body)
         assert ok.status_code == 200
+
+
+def test_api_with_keycloak_tokens_enforces_roles_mfa_and_uses_the_stable_subject(tmp_path, api):
+    from tests.unit.test_api_oidc import auth, token
+    c, reg, audit = api
+    app = create_app(port=c.port, registry=reg, audit=audit, upload_root=tmp_path, authenticate=auth())
+    k = TestClient(app)
+    analyst = token(sub="sub-analyst", realm_access={"roles": ["analyst"]}, amr=["pwd"])
+    data = base64.b64encode((ROOT / "samples/rbi/emandate-framework-2026.pdf").read_bytes()).decode()
+    r = k.post("/circulars", headers={"Authorization": f"Bearer {analyst}", "Idempotency-Key": "x1"},
+               json={"case_id": "case-o", "circular_id": "RBI-EMANDATE-2026", "content_b64": data})
+    assert r.status_code == 202
+    ref = k.get("/cases/case-o", headers={"Authorization": f"Bearer {analyst}"}).json()["rule"]
+    url = f"/rules/{ref['rule_id']}/versions/{ref['version']}/decision"
+    body = {"case_id": "case-o", "decision": "approve", "rule_hash": ref["rule_hash"]}
+    no_mfa = token(sub="sub-bob", realm_access={"roles": ["approver"]}, amr=["pwd"])
+    assert k.post(url, headers={"Authorization": f"Bearer {no_mfa}", "Idempotency-Key": "x2"},
+                  json=body).status_code == 403
+    same_person = token(sub="sub-analyst", realm_access={"roles": ["approver"]}, amr=["otp"])
+    assert k.post(url, headers={"Authorization": f"Bearer {same_person}", "Idempotency-Key": "x3"},
+                  json=body).status_code == 403                        # requester, now with an approver token
+    bob = token(sub="sub-bob", realm_access={"roles": ["approver"]}, amr=["pwd", "otp"])
+    assert k.post(url, headers={"Authorization": f"Bearer {bob}", "Idempotency-Key": "x4"},
+                  json=body).status_code == 200
+    assert k.get("/cases/case-o", headers={"Authorization": "Bearer garbage"}).status_code == 401

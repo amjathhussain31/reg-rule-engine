@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import re
-from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import FastAPI, Header, Request
@@ -23,10 +21,7 @@ MAX_UPLOAD = 10 * 1024 * 1024
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
-@dataclass(frozen=True)
-class Principal:
-    subject: str
-    roles: frozenset[str]
+from .auth import Principal, StaticTokens  # noqa: E402  (Principal re-exported for callers)
 
 
 def _err(status: int, code: str, msg: str) -> JSONResponse:
@@ -36,9 +31,14 @@ def _err(status: int, code: str, msg: str) -> JSONResponse:
 _STATUS = {errors.NotFound: 404, errors.Conflict: 409, errors.PolicyViolation: 403, errors.SchemaFailure: 400}
 
 
-def create_app(*, users: dict[str, tuple[str, list[str]]], port, registry, audit, upload_root: Path,
-               approvals=None, gates=None) -> FastAPI:
-    """`users`: sha256(token) -> (subject, roles). `approvals`: P6.4 approval service (signs tokens on approve)."""
+def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tuple[str, list[str]]] | None = None,
+               authenticate=None, approvals=None, gates=None) -> FastAPI:
+    """`authenticate`: bearer -> Principal | None (P7.2: `OidcAuthenticator` for Keycloak); `users` is the static
+    shortcut for tests (sha256(token) -> (subject, roles)). `approvals`: P6.4 approval service."""
+    if authenticate is None:
+        if users is None:
+            raise ValueError("an authenticator (OIDC) or static users are required")
+        authenticate = StaticTokens(users)
     app = FastAPI(title="Regulatory Rule Engine API", version="0.1.0")
     seen: dict[tuple[str, str], tuple[int, dict]] = {}
     upload_root = Path(upload_root)
@@ -46,11 +46,8 @@ def create_app(*, users: dict[str, tuple[str, list[str]]], port, registry, audit
     def who(authorization: str | None) -> Principal | None:
         if not authorization or not authorization.lower().startswith("bearer "):
             return None
-        digest = hashlib.sha256(authorization[7:].strip().encode()).hexdigest()
-        for h, (subject, roles) in users.items():
-            if hmac.compare_digest(h, digest):
-                return Principal(subject, frozenset(roles))
-        return None
+        token = authorization[7:].strip()
+        return authenticate(token) if 0 < len(token) <= 8192 else None
 
     def guard(p: Principal | None, *roles: str) -> JSONResponse | None:
         if p is None:

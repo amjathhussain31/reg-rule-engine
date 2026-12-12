@@ -18,6 +18,7 @@ dependencies = [
   "opentelemetry-api>=1.40",
   "opentelemetry-sdk>=1.40",
   "cryptography>=42",
+  "pyjwt[crypto]>=2.8",
 ]
 
 [project.optional-dependencies]
