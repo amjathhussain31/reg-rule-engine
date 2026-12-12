@@ -16,7 +16,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P8 built (P8.1-P8.3 ticked). **Next: P9.2** whole-system security review (`security-reviewer`; the single final pass is at the very end per `CLAUDE.md`, so P9.2 is deferred to it), then P9.3.
+- **Phase:** P8 built; P9.1, P9.3 and the P9 scenario gate built. **Next: P9.4** load/chaos tests and a backup-restore drill, then P9.5 (A2A facade, read-only MCP), P9.6 (Drools: needs Java, likely skipped), P10; P9.2 is the single final security pass at the very end. CI runs for `a6132dc`..`e28a507` (new `console` job, security step) to be checked first.
 - **P8 gate (2026-12-12):** a reviewer completes a case in a real browser: MET in-process (`tests/integration/test_console_gate.py`: requester refused, approver reads all tabs, approves, halts). NOT RUN: against Keycloak/Postgres/Temporal, the CI `console` job (needs a push).
 - **P7 gate (2026-12-12):** breach halts and rolls back automatically: MET (`test_rollout.py::test_breach_halts_and_rolls_back_automatically_then_waits_for_a_human`);
   self-approval denied: MET (API on static tokens and OIDC, OPA maker_checker, approval service); deploy without token
