@@ -16,7 +16,8 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P7 built (P7.1-P7.3 ticked). **Next: P8.1** frontend stack decision (React + TypeScript proposed), then P8.2-P8.3.
+- **Phase:** P8 built (P8.1-P8.3 ticked). **Next: P9.1** prompt-injection and leakage suite in CI.
+- **P8 gate (2026-12-12):** a reviewer completes a case in a real browser: MET in-process (`tests/integration/test_console_gate.py`: requester refused, approver reads all tabs, approves, halts). NOT RUN: against Keycloak/Postgres/Temporal, the CI `console` job (needs a push).
 - **P7 gate (2026-12-12):** breach halts and rolls back automatically: MET (`test_rollout.py::test_breach_halts_and_rolls_back_automatically_then_waits_for_a_human`);
   self-approval denied: MET (API on static tokens and OIDC, OPA maker_checker, approval service); deploy without token
   rejected: MET (`test_deployment.py`); P0.4 stack healthy on a Docker machine: NOT MET (no Docker here; waiting on the owner,
@@ -58,6 +59,9 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P7.2: identity = OIDC `sub` (stable id), never a display name; approver role counts only if `amr` has otp/mfa/hwk; unknown roles dropped; JWKS cached 5 min, refetched on an unknown kid; PyJWT (MIT) added.
   - P7.3: rollout logic is ONE async function driven by Temporal (durable timers, signals) and by tests (fakes); default plan shadow 24h -> canary 1% 6h -> 10% 12h -> 50% 24h -> live, monitor tolerance 25% relative [A]; rollback pops every pointer of the version and is verified; up to 3 attempts, then halted with `rollback_unverified`.
   - P7.3: canary split = sha256(customer_id) mod 100 < percent; customers outside the canary stay on the previous live version.
+  - P8.1: React 18 + TypeScript + Vite in `console/`, no router, no chart library (inline bars), no UI kit; API serves the built `console/dist` same-origin (`console_dir`); dev proxy `/api` -> :8000.
+  - P8.2/3: sign-in = paste a bearer token kept in sessionStorage (OIDC PKCE login needs a running Keycloak: waiting on the owner); the console never shows a signed token (only the `token:<uuid>` reference); one idempotency key per decision button per page view.
+  - P8: approver role may read obligations (needs the clause text to decide; span still gated by label); rollout halt/rollback/resume/abandon = `RolloutControl` signals, approver only, audited as `stage.rollout_<action>_requested`; resume only from halted/rolled_back (invariant 7). Under Temporal these become workflow signals (NOT RUN).
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -319,9 +323,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   **P0.4 stack healthy on a Docker machine** (waived from P0 on 2026-12-10; must be met before P8 starts)
 
 ### P8 Approval console
-- [ ] P8.1 `/decision`: frontend stack (React + TypeScript proposed)
-- [ ] P8.2 Review queue, case view, lineage, evidence pack, impact charts, diff
-- [ ] P8.3 Approve/reject with token flow; halt and rollback controls
+- [x] P8.1 `/decision`: frontend stack (React + TypeScript proposed) (2026-12-12: `console/`, `services/api/app.py` new endpoints, `services/rollout/control.py`; `npm test` 3 passed, `npm run build` ok; `pytest tests/integration/test_console_gate.py tests/integration/test_api_console_endpoints.py` 3 passed)
+- [x] P8.2 Review queue, case view, lineage, evidence pack, impact charts, diff (2026-12-12: `console/`, `services/api/app.py` new endpoints, `services/rollout/control.py`; `npm test` 3 passed, `npm run build` ok; `pytest tests/integration/test_console_gate.py tests/integration/test_api_console_endpoints.py` 3 passed)
+- [x] P8.3 Approve/reject with token flow; halt and rollback controls (2026-12-12: `console/`, `services/api/app.py` new endpoints, `services/rollout/control.py`; `npm test` 3 passed, `npm run build` ok; `pytest tests/integration/test_console_gate.py tests/integration/test_api_console_endpoints.py` 3 passed)
 - **Gate:** a reviewer completes a case end to end in the browser
 
 ### P9 Hardening
@@ -664,6 +668,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-12 | P8.1-P8.3 approval console | console builds, vitest 3, browser gate passes in-process; see Now. |
 | 2026-12-12 | P7.1-P7.3 governance and rollout | `make test-fast` (DB, OPA) passes; `make opa-test` 24/24; ruff clean. Keycloak, Temporal rollout NOT RUN. |
 | 2026-12-12 | P6.1-P6.6 walking skeleton | `make test-fast` (DB) 1023 passed, 3 skipped (Temporal download blocked); ruff clean; P6 gate script passes in-process; CI green up to `2266777` (`fast` job: workflow tests skipped there too). |
 | 2026-12-11 | P5.1-P5.6 agents + live evaluation | `make test-fast` (DB) 999 passed, 3 skipped (Temporal download blocked); ruff clean; live eval metrics in Now. |

@@ -13,3 +13,5 @@ audit-logs/
 *.egg-info/
 build/
 dist/
+console/node_modules/
+console/dist/

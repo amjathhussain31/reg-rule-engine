@@ -33,6 +33,8 @@ must be re-checked when image tags are pinned.
 | opentelemetry-api, opentelemetry-sdk 1.46.1, opentelemetry-semantic-conventions 0.67b1 | Apache-2.0 | permissive | pip metadata, 2026-12-11. P3.5 (owner approved API + SDK only). |
 | typing-extensions 4.16.0 | PSF-2.0 | permissive | pip metadata, 2026-12-11 (was unverified). |
 | PyJWT 2.15.1 | MIT | permissive | pip metadata (License-Expression), 2026-12-12. P7.2 OIDC token verification. |
+| Console (P8, `console/package-lock.json`): react 18.3, react-dom, scheduler, loose-envify, js-tokens (runtime, shipped) | MIT | permissive | package.json licence fields, 2026-12-12. |
+| Console build/test only, not shipped: vite 5, @vitejs/plugin-react, vitest 2, typescript 5 (Apache-2.0), esbuild, rollup, babel (tree: 86 MIT, 6 ISC, 3 Apache-2.0, 1 BSD-3, 1 CC-BY-4.0) | MIT / Apache-2.0 / ISC / BSD-3 | permissive; CC-BY-4.0 is `caniuse-lite` browser DATA used at build time only | scanned `node_modules` package.json, 2026-12-12. |
 
 **Not yet verified:** PostgreSQL server itself, vLLM, Ollama, every LLM model licence (chosen only after the
 parity harness exists), Redis/Valkey (not used), Docker base images.

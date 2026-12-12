@@ -1,0 +1,48 @@
+"""P8: the API endpoints the approval console needs: case list, evidence pack, rollout human controls."""
+import hashlib
+
+from fastapi.testclient import TestClient
+
+from services.api.app import create_app
+from services.rollout.control import RolloutControl
+from services.rollout.core import RolloutStatus, Signals
+from tests.integration.test_api import USERS, H, api, submit  # noqa: F401,F811  (api is a fixture)
+
+
+def test_case_list_pack_and_roles(api):  # noqa: F811
+    c, *_ = api
+    assert c.get("/cases").status_code == 401
+    assert c.get("/cases", headers=H("tok-owner")).status_code == 403
+    submit(c)
+    rows = c.get("/cases", headers=H("tok-approver")).json()["cases"]
+    assert rows[0]["case_id"] == "case-1" and rows[0]["stage"] == "PendingApproval"
+    pack = c.get("/cases/case-1/pack", headers=H("tok-approver")).json()
+    assert pack["id"].startswith("pack:") and pack["lineage"]["obligations"]
+    assert c.get("/cases/case-1/pack", headers=H("tok-analyst")).status_code == 403
+    assert c.get("/cases/none/pack", headers=H("tok-approver")).status_code == 404
+
+
+def test_rollout_controls_need_an_approver_and_are_audited(api, tmp_path):  # noqa: F811
+    c, reg, audit = api
+    ctl = RolloutControl()
+    sig, st = Signals(), RolloutStatus(stage="canary-1", state="running")
+    ctl.attach("case-1", sig, st)
+    users = {hashlib.sha256(t.encode()).hexdigest(): v for t, v in USERS.items()}
+    k = TestClient(create_app(users=users, port=c.port, registry=reg, audit=audit, upload_root=tmp_path,
+                              rollouts=ctl))
+    url = "/cases/case-1/rollout/halt"
+    assert k.post(url, headers={**H("tok-analyst"), "Idempotency-Key": "a"}).status_code == 403
+    assert k.post(url, headers=H("tok-approver")).status_code == 400            # idempotency key required
+    r = k.post(url, headers={**H("tok-approver"), "Idempotency-Key": "a"})
+    assert r.status_code == 200 and sig.halt is True
+    assert k.post("/cases/case-1/rollout/resume", headers={**H("tok-approver"), "Idempotency-Key": "b"}
+                  ).status_code == 409                                          # nothing halted yet
+    st.state = "rolled_back"
+    assert k.post("/cases/case-1/rollout/resume", headers={**H("tok-approver"), "Idempotency-Key": "c"}
+                  ).status_code == 200 and sig.resume is True
+    assert k.post("/cases/case-1/rollout/explode", headers={**H("tok-approver"), "Idempotency-Key": "d"}
+                  ).status_code == 400
+    assert k.get("/cases/case-1/rollout", headers=H("tok-auditor")).json()["state"] == "rolled_back"
+    trail = k.get("/audit", headers=H("tok-auditor")).json()
+    assert trail["verified"] and {"stage.rollout_halt_requested", "stage.rollout_resume_requested"} <= {
+        e["action"] for e in trail["events"]}

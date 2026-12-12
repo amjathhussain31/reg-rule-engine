@@ -58,6 +58,10 @@ class InlinePort:
         c.data.update(rule=ref, impact_id=bt["impact_id"], pack_id=pk["pack_id"], risk_tier=pk["risk_tier"])
         c.stage = "PendingApproval"
 
+    def list(self):
+        return [{"case_id": k, "stage": c.stage, "circular_id": c.data.get("circular_id"),
+                 "risk_tier": c.data.get("risk_tier"), "requested_by": c.requested_by} for k, c in self.cases.items()]
+
     def status(self, case_id):
         c = self.cases.get(case_id)
         if c is None:

@@ -23,6 +23,19 @@ jobs:
           chmod +x /tmp/opa
           /tmp/opa test policies/opa
       - run: OPA_BIN=/tmp/opa python -m pytest -m "not slow" -q -rs
+  console:               # approval console: type check, build, unit tests, browser gate (P8)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with: {python-version: "3.12"}
+      - run: pip install -e ".[dev]"
+      - run: cd console && npm ci --no-audit --no-fund && npm run build && npm test
+      - run: |
+          npm install -g playwright@1.49.1
+          npx playwright install --with-deps chromium
+          python -m pytest tests/integration/test_console_gate.py tests/integration/test_api_console_endpoints.py -q -rs
   database:              # PostgreSQL schema and registry tests and the schema mutation check (P1.2, P1.3)
     runs-on: ubuntu-latest
     timeout-minutes: 30    # was 15: run 48557170406 hit the limit in the schema mutation check (tests had passed)

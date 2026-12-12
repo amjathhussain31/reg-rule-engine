@@ -32,7 +32,8 @@ _STATUS = {errors.NotFound: 404, errors.Conflict: 409, errors.PolicyViolation: 4
 
 
 def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tuple[str, list[str]]] | None = None,
-               authenticate=None, approvals=None, gates=None) -> FastAPI:
+               authenticate=None, approvals=None, gates=None, rollouts=None,
+               console_dir: Path | None = None) -> FastAPI:
     """`authenticate`: bearer -> Principal | None (P7.2: `OidcAuthenticator` for Keycloak); `users` is the static
     shortcut for tests (sha256(token) -> (subject, roles)). `approvals`: P6.4 approval service."""
     if authenticate is None:
@@ -106,6 +107,58 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
             return 202, {"case_id": case_id, "status": port.status(case_id)["stage"]}
         return idempotent(p, idempotency_key, run)
 
+    @app.get("/cases")
+    async def cases(authorization: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "analyst", "approver", "auditor")) is not None:
+            return g
+        return {"cases": port.list() if hasattr(port, "list") else []}
+
+    @app.get("/cases/{case_id}/pack")
+    async def pack(case_id: str, authorization: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "approver", "auditor")) is not None:
+            return g
+        try:
+            pk = registry.get_approval_pack(port.status(case_id)["pack_id"])
+        except KeyError:
+            return _err(404, "NotFound", "no evidence pack for this case yet")
+        except Exception as e:  # noqa: BLE001
+            return mapped(e)
+        return pk.model_dump(mode="json")
+
+    @app.get("/cases/{case_id}/rollout")
+    async def rollout_status(case_id: str, authorization: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "approver", "auditor")) is not None:
+            return g
+        try:
+            if rollouts is None:
+                raise errors.NotFound("rollout control is not configured")
+            return rollouts.status(case_id)
+        except Exception as e:  # noqa: BLE001
+            return mapped(e)
+
+    @app.post("/cases/{case_id}/rollout/{action}")
+    async def rollout_action(case_id: str, action: str, authorization: str | None = Header(default=None),
+                             idempotency_key: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "approver")) is not None:     # halt, rollback and resume are human decisions
+            return g
+
+        def run():
+            if rollouts is None:
+                raise errors.NotFound("rollout control is not configured")
+            out = rollouts.signal(case_id, action)
+            from datetime import UTC, datetime
+
+            from services.contracts.models import AuditEvent
+            audit.append(AuditEvent(ts=datetime.now(UTC), actor=p.subject, actor_role=sorted(p.roles)[0],
+                                    case_id=case_id, action=f"stage.rollout_{action}_requested",
+                                    object_ref=f"case:{case_id}", detail={"action": action}))
+            return 200, out
+        return idempotent(p, idempotency_key, run)
+
     @app.get("/cases/{case_id}")
     async def case(case_id: str, authorization: str | None = Header(default=None)):
         p = who(authorization)
@@ -125,7 +178,7 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
     @app.get("/cases/{case_id}/obligations")
     async def obligations(case_id: str, authorization: str | None = Header(default=None)):
         p = who(authorization)
-        if (g := guard(p, "analyst", "policy_owner")) is not None:
+        if (g := guard(p, "analyst", "approver", "policy_owner")) is not None:
             return g
         try:
             ids = port.status(case_id).get("obligation_ids", [])
@@ -198,4 +251,7 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
         return {"verified": rep.ok, "count": rep.count, "head": audit.head(),
                 "events": [e.model_dump(mode="json") for e in events]}
 
+    if console_dir is not None and Path(console_dir).is_dir():   # the built approval console (P8), same origin
+        from fastapi.staticfiles import StaticFiles
+        app.mount("/", StaticFiles(directory=str(console_dir), html=True), name="console")
     return app

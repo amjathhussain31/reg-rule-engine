@@ -1,0 +1,47 @@
+// Typed client for the internal API. The bearer token lives in sessionStorage only (cleared with the tab).
+export type Json = Record<string, any>;
+
+export class ApiError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+  }
+}
+
+const BASE = (import.meta as any).env?.DEV ? "/api" : "";
+let token = sessionStorage.getItem("token") ?? "";
+
+export const setToken = (t: string) => {
+  token = t;
+  t ? sessionStorage.setItem("token", t) : sessionStorage.removeItem("token");
+};
+export const hasToken = () => token.length > 0;
+
+export function newKey(): string {
+  return "ui-" + crypto.randomUUID().replace(/-/g, "").slice(0, 32);
+}
+
+async function call<T = Json>(method: string, path: string, body?: unknown, key?: string): Promise<T> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (key) headers["Idempotency-Key"] = key;
+  const r = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  const data = text ? JSON.parse(text) : {};
+  if (!r.ok) throw new ApiError(r.status, data?.error?.code ?? "error", data?.error?.message ?? r.statusText);
+  return data as T;
+}
+
+export const api = {
+  cases: () => call<{ cases: Json[] }>("GET", "/cases"),
+  caseInfo: (id: string) => call("GET", `/cases/${id}`),
+  pack: (id: string) => call("GET", `/cases/${id}/pack`),
+  obligations: (id: string) => call<{ obligations: Json[] }>("GET", `/cases/${id}/obligations`),
+  impact: (id: string, rule: Json) =>
+    call("GET", `/rules/${rule.rule_id}/versions/${rule.version}/impact?case_id=${encodeURIComponent(id)}`),
+  decide: (id: string, rule: Json, decision: string, comment: string, key: string) =>
+    call("POST", `/rules/${rule.rule_id}/versions/${rule.version}/decision`,
+      { case_id: id, decision, rule_hash: rule.rule_hash, comment }, key),
+  rollout: (id: string) => call("GET", `/cases/${id}/rollout`),
+  rolloutAction: (id: string, action: string, key: string) => call("POST", `/cases/${id}/rollout/${action}`, undefined, key),
+  audit: (id: string) => call("GET", `/audit?case_id=${encodeURIComponent(id)}`),
+};
