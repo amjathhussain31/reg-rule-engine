@@ -1,0 +1,169 @@
+"""P7.3: rollout controller on the real sandbox adapter: stages, gates, monitors, auto-halt + verified rollback,
+human resume/abandon (P7 gate: a breach halts and rolls back automatically)."""
+import asyncio
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from services.contracts.models import ApprovalClaims
+from services.deployment.engine import SandboxAdapter, bucket
+from services.rollout import monitor
+from services.rollout.core import DEFAULT_PLAN, RolloutOps, RolloutStatus, Signals, run_rollout
+from tests.helpers import rec
+from tests.unit.test_sandbox_engine import full
+
+NOW = datetime(2026, 12, 12, tzinfo=UTC)
+
+
+def claims(a):
+    return ApprovalClaims(case_id="c", rule_id=a.rule_id, version=a.version, rule_hash=a.rule_hash, approver="x",
+                          role="approver", target_engines=["sandbox"], max_stage="live", issued_at=NOW,
+                          expires_at=NOW + timedelta(hours=1), nonce="n")
+
+
+class Rig:
+    def __init__(self, breach_at=None, gate_deny=None):
+        self.ad = SandboxAdapter(clock=lambda: NOW)
+        v1, v2 = self.ad.translate(full()), self.ad.translate(full(version=2, when="txn.amount > 5"))
+        self.r1, self.r2 = self.ad.publish(v1, claims(v1)), self.ad.publish(v2, claims(v2))
+        self.ad.activate(self.r1, "live")                      # v1 is live before the rollout of v2
+        self.v1, self.v2 = v1.rule_hash, v2.rule_hash
+        self.events, self.slept, self.checks = [], timedelta(0), 0
+        self.breach_at, self.gate_deny, self.sig = breach_at, gate_deny, Signals()
+
+    async def activate(self, mode, percent):
+        self.ad.activate(self.r2, mode, "all" if mode != "canary" else f"pct:{percent}")
+
+    async def deactivate(self):
+        self.ad.deactivate(self.r2)
+        return self.ad.current("R-1") == (self.v1, "live")    # verified: pointer back on the previous version
+
+    async def monitor(self, stage):
+        self.checks += 1
+        if self.breach_at == stage:
+            return {"healthy": False, "breaches": ["alert rate 3x expected"]}
+        return {"healthy": True}
+
+    async def gate(self, stage):
+        return {"allow": stage != self.gate_deny, "reasons": ["needs 2 approvers"]}
+
+    async def audit(self, action, detail):
+        self.events.append(action)
+
+    async def sleep(self, d):
+        self.slept += d
+
+    async def wait_for(self, pred):
+        while not pred():
+            await asyncio.sleep(0)
+
+    def ops(self):
+        return RolloutOps(self.activate, self.deactivate, self.monitor, self.gate, self.audit, self.sleep,
+                          self.wait_for)
+
+
+def test_happy_rollout_goes_shadow_canaries_live_with_dwell_and_checks():
+    r = Rig()
+    st = asyncio.run(run_rollout(DEFAULT_PLAN, r.ops(), r.sig, RolloutStatus()))
+    assert st.state == "completed" and st.history == ["shadow", "canary-1", "canary-10", "canary-50", "live"]
+    assert r.ad.current("R-1") == (r.v2, "live")
+    assert r.slept >= timedelta(hours=24 + 6 + 12 + 24 + 1) and r.checks > 50
+
+
+def test_breach_halts_and_rolls_back_automatically_then_waits_for_a_human():
+    r = Rig(breach_at="canary-10")
+
+    async def scenario():
+        task = asyncio.ensure_future(run_rollout(DEFAULT_PLAN, r.ops(), r.sig, st := RolloutStatus()))
+        for _ in range(200):
+            await asyncio.sleep(0)
+        assert not task.done()                                 # waiting for a human, never auto-resumes
+        assert st.state == "rolled_back" and r.ad.current("R-1") == (r.v1, "live")
+        assert "deploy.halted" in r.events and "deploy.rolled_back" in r.events
+        r.sig.abandon = True
+        return await task
+
+    st = asyncio.run(scenario())
+    assert st.state == "abandoned" and r.ad.current("R-1") == (r.v1, "live")
+    assert r.v2 in r.ad.engine.artifacts                       # rollback deletes nothing (pointer flip)
+
+
+def test_resume_retries_from_shadow_after_the_cause_is_fixed():
+    r = Rig(breach_at="canary-1")
+
+    async def scenario():
+        task = asyncio.ensure_future(run_rollout(DEFAULT_PLAN, r.ops(), r.sig, RolloutStatus()))
+        for _ in range(200):
+            await asyncio.sleep(0)
+        r.breach_at = None
+        r.sig.resume = True
+        return await task
+
+    st = asyncio.run(scenario())
+    assert st.state == "completed" and "resumed" in st.history and st.history.count("shadow") == 2
+
+
+def test_gate_denial_halts_before_the_stage_and_human_halt_signal_works():
+    r = Rig(gate_deny="canary-50")
+
+    async def scenario(rig, pre=None):
+        task = asyncio.ensure_future(run_rollout(DEFAULT_PLAN, rig.ops(), rig.sig, st := RolloutStatus()))
+        for _ in range(200):
+            await asyncio.sleep(0)
+        rig.sig.abandon = True
+        await task
+        return st
+
+    st = asyncio.run(scenario(r))
+    assert "canary-50" not in st.history and any("gate denied" in b for b in st.breaches)
+    assert r.ad.current("R-1") == (r.v1, "live")
+    h = Rig()
+    h.sig.halt = True
+    st2 = asyncio.run(scenario(h))
+    assert st2.breaches == ["human halt"] and h.ad.current("R-1") == (h.v1, "live")
+
+
+def test_canary_splits_customers_by_stable_bucket_and_shadow_never_alerts():
+    r = Rig()
+    r.ad.activate(r.r2, "canary", "pct:50")
+    recs = [rec(i, "2026-05-01T10:00:00", "20000.00", cust=f"C{i}", txn__mandate="recurring", txn__auth="none",
+                txn__purpose="retail") for i in range(200)]
+    r.ad.engine.run(recs)
+    by_v2 = {t for h, t in r.ad.engine.alerts if h == r.v2}
+    by_v1 = {t for h, t in r.ad.engine.alerts if h == r.v1}
+    canary = {f"t{i:03d}" for i in range(200) if bucket(f"C{i}") < 50}
+    assert by_v2 == canary and by_v1 == {f"t{i:03d}" for i in range(200)} - canary
+    assert 60 < len(canary) < 140
+
+
+def test_monitor_band():
+    ok = monitor.check(alerts=100, records=1000, expected_rate=Decimal("0.1"), tolerance=Decimal("0.25"),
+                       adapter_ok=True)
+    bad = monitor.check(alerts=300, records=1000, expected_rate=Decimal("0.1"), tolerance=Decimal("0.25"),
+                        adapter_ok=True)
+    few = monitor.check(alerts=50, records=100, expected_rate=Decimal("0.1"), tolerance=Decimal("0.25"),
+                        adapter_ok=True)
+    assert ok["healthy"] and not bad["healthy"] and few["healthy"]
+    assert not monitor.check(alerts=0, records=0, expected_rate=Decimal("0.1"), tolerance=Decimal("0.25"),
+                             adapter_ok=False)["healthy"]
+
+
+def test_deploy_activities_activate_and_verified_deactivate():
+    from temporalio.testing import ActivityEnvironment
+
+    from services.deployment import worker
+    r = Rig()
+    worker.configure_adapters({"sandbox": r.ad})
+    try:
+        env = ActivityEnvironment()
+        env.run(worker.activate_rule, r.r2.model_dump(mode="json"), "canary", 10)
+        assert r.ad.current("R-1") == (r.v2, "canary")
+        assert env.run(worker.deactivate_rule, r.r2.model_dump(mode="json")) is True
+        assert r.ad.current("R-1") == (r.v1, "live")
+    finally:
+        worker.configure_adapters({})
+
+
+def test_rollout_workflow_module_imports_and_declares_the_signals():
+    from services.rollout.workflow import RolloutWorkflow
+    for name in ("halt", "rollback", "resume", "abandon", "status", "run"):
+        assert hasattr(RolloutWorkflow, name)

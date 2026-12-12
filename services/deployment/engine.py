@@ -76,14 +76,41 @@ class SandboxEngine:
     alerts: list[tuple[str, str]] = field(default_factory=list)           # (rule hash, txn id) raised
 
     def run(self, records: list[dict]) -> None:
+        """Shadow: log only. Canary at N%: customers whose stable bucket is < N get the canary version, everyone
+        else the previous LIVE version (if any). Live: everyone."""
         for history in self.active.values():
             if not history:
                 continue
-            p = history[-1]
-            compiled = validate_rule(_body(self.artifacts[p.rule_hash]))
-            for txn, fires in sorted(evaluate_rule(compiled, records).items()):
-                if fires:
-                    (self.shadow_log if p.mode == "shadow" else self.alerts).append((p.rule_hash, txn))
+            top = history[-1]
+            prev_live = next((p for p in reversed(history[:-1]) if p.mode == "live"), None)
+            fired = self._fires(top.rule_hash, records)
+            if top.mode == "shadow":
+                self.shadow_log += [(top.rule_hash, t) for t in fired]
+                if prev_live:
+                    self.alerts += [(prev_live.rule_hash, t) for t in self._fires(prev_live.rule_hash, records)]
+                continue
+            pct = _pct(top.scope) if top.mode == "canary" else 100
+            in_canary = {r["txn.id"] for r in records if bucket(r.get("customer_id")) < pct}
+            self.alerts += [(top.rule_hash, t) for t in fired if t in in_canary]
+            if prev_live:
+                self.alerts += [(prev_live.rule_hash, t) for t in self._fires(prev_live.rule_hash, records)
+                                if t not in in_canary]
+
+    def _fires(self, rule_hash: str, records: list[dict]) -> list[str]:
+        compiled = validate_rule(_body(self.artifacts[rule_hash]))
+        return [t for t, f in sorted(evaluate_rule(compiled, records).items()) if f]
+
+
+def bucket(customer_id) -> int:
+    """Stable canary bucket 0..99 from the customer id (same customer, same bucket, every engine and run)."""
+    import hashlib
+    return int(hashlib.sha256(str(customer_id).encode()).hexdigest()[:8], 16) % 100
+
+
+def _pct(scope: str) -> int:
+    if scope.startswith("pct:") and scope[4:].isdigit() and 0 <= int(scope[4:]) <= 100:
+        return int(scope[4:])
+    return 100 if scope == "all" else 0
 
 
 def _body(a: EngineArtifact) -> dict:
@@ -139,6 +166,8 @@ class SandboxAdapter:
     def activate(self, receipt: Receipt, mode: str, scope: str = "all") -> None:
         if mode not in MODES:
             raise errors.SchemaFailure(f"mode must be one of {MODES}")
+        if mode == "canary" and not (scope.startswith("pct:") and 0 < _pct(scope) < 100):
+            raise errors.SchemaFailure("a canary needs a scope pct:N with 0 < N < 100")
         a = self.engine.artifacts.get(receipt.rule_hash)
         if a is None:
             raise errors.NotFound("artefact not published")
@@ -153,7 +182,7 @@ class SandboxAdapter:
         if a is None:
             raise errors.NotFound("artefact not published")
         hist = self.engine.active.get(a.rule_id, [])
-        if hist and hist[-1].rule_hash == receipt.rule_hash:
+        while hist and hist[-1].rule_hash == receipt.rule_hash:   # every stage of this version (shadow, canaries)
             hist.pop()
 
     def current(self, rule_id: str) -> tuple[str, str] | None:

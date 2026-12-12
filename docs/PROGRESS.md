@@ -16,7 +16,11 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P7 in progress (P7.1, P7.2 ticked). **Next: P7.3** `RolloutWorkflow`: canary stages, monitors, auto-halt, rollback, resume signal.
+- **Phase:** P7 built (P7.1-P7.3 ticked). **Next: P8.1** frontend stack decision (React + TypeScript proposed), then P8.2-P8.3.
+- **P7 gate (2026-12-12):** breach halts and rolls back automatically: MET (`test_rollout.py::test_breach_halts_and_rolls_back_automatically_then_waits_for_a_human`);
+  self-approval denied: MET (API on static tokens and OIDC, OPA maker_checker, approval service); deploy without token
+  rejected: MET (`test_deployment.py`); P0.4 stack healthy on a Docker machine: NOT MET (no Docker here; waiting on the owner,
+  was the condition to start P8). NOT RUN: `RolloutWorkflow` under Temporal, Keycloak itself.
 - **P6 gate (2026-12-12):** MET in-process: `tests/integration/test_deployment.py::test_p6_gate_scripted_run_circular_to_shadow_all_audited`
   (circular PDF -> 14 obligations -> mappings -> rule -> validation -> pinned backtest -> pack -> approval (maker-checker) ->
   Ed25519 token -> sandbox shadow; lineage complete clause..deployment; audit chain verifies). NOT RUN: the same path under
@@ -52,6 +56,8 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P6.1: after authoring, a follow-up mapping links obligation -> rule (mappings are immutable), completing lineage; rule selection prefers automatable obligations with a threshold.
   - P7.1: runtime evaluation through the `opa` binary (`opa eval`) or an OPA server later; any OPA error = denial (fail closed). Risk tier HIGH (2 distinct approvers) for blocking guardrails, critic high findings, or a new rule for a critical obligation.
   - P7.2: identity = OIDC `sub` (stable id), never a display name; approver role counts only if `amr` has otp/mfa/hwk; unknown roles dropped; JWKS cached 5 min, refetched on an unknown kid; PyJWT (MIT) added.
+  - P7.3: rollout logic is ONE async function driven by Temporal (durable timers, signals) and by tests (fakes); default plan shadow 24h -> canary 1% 6h -> 10% 12h -> 50% 24h -> live, monitor tolerance 25% relative [A]; rollback pops every pointer of the version and is verified; up to 3 attempts, then halted with `rollback_unverified`.
+  - P7.3: canary split = sha256(customer_id) mod 100 < percent; customers outside the canary stay on the previous live version.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -78,6 +84,7 @@ The `database` job's step `tools/mutation_check_schema.py` ran ALL of `tests/db`
 audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mutation_check_audit.py`).
 
 ## Waiting on the owner
+- P8 start condition (owner's P0.4 waiver): run the P0.4 Docker commands. FAST BUILD continues with P8 anyway; the condition stays open.
 - Allow `temporal.download` for this environment AND check CI: the 3 Temporal workflow tests are SKIPPED in CI too (`fast` job: 289 skipped = 286 DB + 3 workflow), so `CaseWorkflow` has never run under Temporal since P6.1.
 - Gold set growth: the precision metric needs the full obligation list per circular (expert-labelled) to be meaningful.
 - Expert review of `data/gold/agents_v1.json` (labelled by Claude, not by a compliance expert).
@@ -307,7 +314,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 ### P7 Governance and rollout (spec 8.4, 10)
 - [x] P7.1 OPA policies (maker-checker, risk tiers, prod gates, route validation) with `opa test` (2026-12-12: `policies/opa/*.rego`; `make opa-test OPA=<opa 1.23.1>` -> PASS 24/24; runtime `services/governance/gates.py` (`opa eval`, fail closed), `pytest tests/unit/test_governance_opa.py` 5 passed incl. the real `routes.yaml`; API decision consults the Rego maker-checker; CI downloads opa pinned by sha256)
 - [x] P7.2 Keycloak realm and roles; API enforces them (2026-12-12: `deploy/keycloak/regengine-realm.json` (roles, bearer-only API client, PKCE console client, no users), `services/api/auth.py` `OidcAuthenticator`; `pytest tests/unit/test_api_oidc.py tests/integration/test_api.py` 15 passed: signature/issuer/audience/expiry/kid/alg-none checks, JWKS rotation, IdP down = nobody authenticated, approver role only with `amr` otp, maker-checker on the stable `sub`. Keycloak itself NOT RUN (no Docker))
-- [ ] P7.3 `RolloutWorkflow`: canary stages, monitors, auto-halt, rollback, resume signal
+- [x] P7.3 `RolloutWorkflow`: canary stages, monitors, auto-halt, rollback, resume signal (2026-12-12: `services/rollout/core.py` (one async controller), `workflow.py` (Temporal driver, NOT RUN), `monitor.py`; sandbox canary by stable customer bucket; `pytest tests/unit/test_rollout.py` 8 passed: shadow -> 1/10/50% -> live with dwell + checks, breach -> halt -> verified rollback -> waits for a human, resume restarts from shadow, abandon, gate denial, human halt, canary split, deploy activities)
 - **Gate:** breach scenario halts and rolls back automatically; self-approval denied; deploy without token rejected;
   **P0.4 stack healthy on a Docker machine** (waived from P0 on 2026-12-10; must be met before P8 starts)
 
@@ -657,6 +664,7 @@ The last `inspect` line prints each image's digest; record versions and digests 
 ## Session log
 | Date | Task | Result |
 |---|---|---|
+| 2026-12-12 | P7.1-P7.3 governance and rollout | `make test-fast` (DB, OPA) passes; `make opa-test` 24/24; ruff clean. Keycloak, Temporal rollout NOT RUN. |
 | 2026-12-12 | P6.1-P6.6 walking skeleton | `make test-fast` (DB) 1023 passed, 3 skipped (Temporal download blocked); ruff clean; P6 gate script passes in-process; CI green up to `2266777` (`fast` job: workflow tests skipped there too). |
 | 2026-12-11 | P5.1-P5.6 agents + live evaluation | `make test-fast` (DB) 999 passed, 3 skipped (Temporal download blocked); ruff clean; live eval metrics in Now. |
 | 2026-12-11 | FAST BUILD switch; P3.5, P4.1-P4.4 | `make test-fast` (DB required) 967 passed, 3 skipped (Temporal download blocked); ruff clean. One push (`ac19738`) went out with a ruff line-length error, fixed in `69d8170`. |

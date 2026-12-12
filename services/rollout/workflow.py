@@ -1,0 +1,77 @@
+"""RolloutWorkflow (P7.3, spec 8.4): Temporal driver of `run_rollout`. Durable timers (`workflow.sleep`), human signals
+(halt, rollback, resume, abandon), query `status`. Activate/deactivate run on the `deploy` queue (deployment zone only),
+monitoring on `monitor`, gates on `governance`. NOT RUN in this VM (no Temporal test server); the controller logic is
+tested directly in tests/unit/test_rollout.py.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+
+from temporalio import workflow
+from temporalio.common import RetryPolicy
+
+with workflow.unsafe.imports_passed_through():
+    from services.contracts.models import RolloutPlan
+
+    from .core import DEFAULT_PLAN, RolloutOps, RolloutStatus, Signals, run_rollout
+
+TQ_DEPLOY, TQ_MONITOR, TQ_GOVERNANCE = "deploy", "monitor", "governance"
+RETRY = RetryPolicy(maximum_attempts=3, non_retryable_error_types=["PolicyViolation", "SchemaFailure"])
+
+
+@dataclass
+class RolloutInput:
+    case_id: str
+    rule_id: str
+    version: int
+    rule_hash: str
+    engine: str
+    receipt: dict
+    plan: dict | None = None
+
+
+@workflow.defn
+class RolloutWorkflow:
+    def __init__(self) -> None:
+        self.sig, self.st = Signals(), RolloutStatus()
+
+    @workflow.run
+    async def run(self, inp: RolloutInput) -> dict:
+        plan = RolloutPlan.model_validate(inp.plan) if inp.plan else DEFAULT_PLAN
+
+        async def act(name, args, queue, minutes=5):
+            return await workflow.execute_activity(name, args=args, task_queue=queue, retry_policy=RETRY,
+                                                   start_to_close_timeout=timedelta(minutes=minutes))
+
+        ops = RolloutOps(
+            activate=lambda mode, pct: act("activate_rule", [inp.receipt, mode, pct], TQ_DEPLOY),
+            deactivate=lambda: act("deactivate_rule", [inp.receipt], TQ_DEPLOY),
+            monitor=lambda stage: act("monitor_check", [inp.case_id, inp.rule_hash, stage], TQ_MONITOR),
+            gate=lambda stage: act("evaluate_gates", [inp.case_id, inp.rule_hash, stage], TQ_GOVERNANCE),
+            audit=lambda action, detail: act("record_rollout_audit", [inp.case_id, action, detail], TQ_GOVERNANCE),
+            sleep=workflow.sleep,
+            wait_for=workflow.wait_condition,
+        )
+        st = await run_rollout(plan, ops, self.sig, self.st)
+        return {"state": st.state, "stage": st.stage, "history": st.history, "breaches": st.breaches}
+
+    @workflow.signal
+    def halt(self) -> None:
+        self.sig.halt = True
+
+    @workflow.signal
+    def rollback(self) -> None:
+        self.sig.rollback = True
+
+    @workflow.signal
+    def resume(self) -> None:
+        self.sig.resume = True
+
+    @workflow.signal
+    def abandon(self) -> None:
+        self.sig.abandon = True
+
+    @workflow.query
+    def status(self) -> dict:
+        return {"state": self.st.state, "stage": self.st.stage, "breaches": list(self.st.breaches)}

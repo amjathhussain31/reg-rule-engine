@@ -36,3 +36,36 @@ ACTIVITIES = [publish_rule]
 def build_worker(client, executor):  # pragma: no cover - needs Temporal
     from temporalio.worker import Worker
     return Worker(client, task_queue=TQ_DEPLOY, activities=ACTIVITIES, activity_executor=executor)
+
+
+_ADAPTERS: dict = {}
+
+
+def configure_adapters(adapters: dict) -> None:
+    _ADAPTERS.clear()
+    _ADAPTERS.update(adapters)
+
+
+def _receipt(d: dict):
+    from services.contracts.models import Receipt
+    return Receipt.model_validate(d)
+
+
+@activity.defn(name="activate_rule")
+def activate_rule(receipt: dict, mode: str, percent: int) -> None:
+    r = _receipt(receipt)
+    _ADAPTERS[r.engine].activate(r, mode, "all" if mode != "canary" else f"pct:{percent}")
+
+
+@activity.defn(name="deactivate_rule")
+def deactivate_rule(receipt: dict) -> bool:
+    """Rollback primitive; returns True only when verified: the artefact is no longer the active one."""
+    r = _receipt(receipt)
+    ad = _ADAPTERS[r.engine]
+    ad.deactivate(r)
+    rule_id = r.artifact_id.split("@", 1)[0]
+    cur = ad.current(rule_id) if hasattr(ad, "current") else None
+    return cur is None or cur[0] != r.rule_hash
+
+
+ACTIVITIES += [activate_rule, deactivate_rule]
