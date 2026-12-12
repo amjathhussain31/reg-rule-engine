@@ -63,6 +63,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P8.2/3: sign-in = paste a bearer token kept in sessionStorage (OIDC PKCE login needs a running Keycloak: waiting on the owner); the console never shows a signed token (only the `token:<uuid>` reference); one idempotency key per decision button per page view.
   - P8: approver role may read obligations (needs the clause text to decide; span still gated by label); rollout halt/rollback/resume/abandon = `RolloutControl` signals, approver only, audited as `stage.rollout_<action>_requested`; resume only from halted/rolled_back (invariant 7). Under Temporal these become workflow signals (NOT RUN).
   - P9.1: `delimit()` neutralises every spelling of the `<document` open/close tag (case, spaces) by replacing `<` with U+2039 (the old exact-string replace missed `</DOCUMENT>`); suite in `tests/security/`, own CI step.
+  - P9 gate: scenario 2 (amendment revokes a clause) built as `services/ingestion/supersession.py` (deterministic wording rules; returns obligations and rules to RETIRE as a proposal, never retires anything; NOT yet wired into CaseWorkflow). Scenarios live in `tests/scenarios/test_critical_scenarios.py`.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -338,6 +339,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - [ ] P9.5 A2A facade and read-only MCP
 - [ ] P9.6 Drools adapter + conformance suite (if in release 1)
 - **Gate:** the 9 critical scenarios of section 16.3 automated and passing
+  **Gate status (2026-12-12): 9/9 automated in-process** (`pytest tests/scenarios` 9 passed with OPA 1.23.1). Limits: #9 proves only registry state + no double deployment, the durable wait under Temporal is NOT RUN; #7 failover uses fake adapters; #2 not wired into the workflow; #4 relies on OPA (test skips without the binary). P9.2 is the final security pass; P9.4-P9.6 open.
 
 ### P10 Release
 - [ ] P10.1 Pin images, SBOM, licence ledger final
