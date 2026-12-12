@@ -70,6 +70,7 @@ Tag pushes are blocked by the web proxy (HTTP 403), so Claude only records them.
 | Tag | Full SHA | Status |
 |---|---|---|
 | `phase-0-done` | `9f48ff53ced37065705f4c8d1d9a4ef5d04a9e2d` (owner-approved 2026-12-10) | not on GitHub |
+| `phase-8-done` | `3ae04399d2baad699b68ba9e70198466cb352ac6` (P8 gate met in-process, 2026-12-12) | not on GitHub |
 | `phase-2-done` | not created: the owner's condition (both reviewers pass) is still open | pending your decision |
 
 ## Working mode
