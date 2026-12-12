@@ -41,6 +41,9 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P6.1: case steps are plain Python (`CaseSteps`), Temporal activities are thin wrappers registered under the 27.5 catalogue names; the old stub activities stay for their tests.
   - P6.1: one rule per case: the first automatable (yes, then partial) obligation whose mapping is not COVERED/NON_AUTOMATABLE; the author sees the whole top-level clause (8 with 8(a), 8(b)).
   - P6.1: snapshot creation + pin is one step (`snapshot_registration.create_and_pin`), pin taken from `create()`'s metadata, audited (closes review M2's P6 blocker for synthetic data).
+  - P6.4 (decided in FAST BUILD): signing key only in the governance `ApprovalService`; the token never travels through Temporal or the API (callers get `token:<uuid>`; the deployment zone redeems it); TTL 24 h; engines `sandbox`, max stage `shadow` until P7 gates exist.
+  - P6.4: used-nonce set is in memory per verifier process; a persistent nonce table is needed before more than one deploy worker runs.
+  - P6.2: tokens -> (subject, roles) from configuration until Keycloak (P7.2); role names analyst, approver, auditor, policy_owner.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -67,6 +70,7 @@ The `database` job's step `tools/mutation_check_schema.py` ran ALL of `tests/db`
 audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mutation_check_audit.py`).
 
 ## Waiting on the owner
+- Allow `temporal.download` for this environment AND check CI: the 3 Temporal workflow tests are SKIPPED in CI too (`fast` job: 289 skipped = 286 DB + 3 workflow), so `CaseWorkflow` has never run under Temporal since P6.1.
 - Gold set growth: the precision metric needs the full obligation list per circular (expert-labelled) to be meaningful.
 - Expert review of `data/gold/agents_v1.json` (labelled by Claude, not by a compliance expert).
 - A deployment LLM provider that meets ADR 0001 for bank data (Groq: zero retention enabled, but no documented regional
@@ -285,9 +289,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 
 ### P6 Walking skeleton end to end (demo milestone)
 - [x] P6.1 `CaseWorkflow` on real activities, passing IDs not payloads (2026-12-12: `services/workflow/case_steps.py` + `temporal/real_activities.py` + `wiring.py`; `pytest tests/integration/test_case_steps.py` 3 passed: e-mandate PDF -> applicability -> 14 grounded obligations -> mappings -> rule -> validate -> pinned backtest -> pack, lineage + verified audit chain; subsumed circular drafts nothing. Temporal workflow tests NOT RUN here (temporal.download blocked): CI runs them)
-- [ ] P6.2 API service: submit circular, case status, obligations, impact, decision (section 13.1 subset)
+- [x] P6.2 API service: submit circular, case status, obligations, impact, decision (section 13.1 subset) (2026-12-12: `services/api/`; `pytest tests/integration/test_api.py` 3 passed: submit -> PendingApproval -> decision with roles, idempotency keys, maker-checker, hash binding, audit endpoint verifies the chain; runs on `InlinePort`; `TemporalPort` NOT RUN)
 - [x] P6.3 Evidence pack builder (2026-12-12: `services/evidence/pack.py`, deterministic id from (rule hash, impact id), lineage, impact summary, diff vs previous version, risk rank; covered by `tests/integration/test_case_steps.py`)
-- [ ] P6.4 `/decision` then build: approval token (Ed25519, bound to rule hash, single use)
+- [x] P6.4 approval token (Ed25519, bound to rule hash, single use) (2026-12-12: `services/approval/tokens.py`; `pytest tests/unit/test_approval_tokens.py` 7 passed: one use only, other hash/engine/expired/tampered/foreign key refused, requester/author (incl. full-width forms) get no token; API returns only `token:<uuid>` references)
 - [ ] P6.5 Sandbox rule engine + adapter (conformance kit)
 - [ ] P6.6 Deployment service on the `deploy` queue only; publish to shadow
 - **Gate:** one scripted run: circular in -> obligations -> rule -> backtest -> approval -> shadow, all audited

@@ -1,0 +1,196 @@
+"""Internal REST API (P6.2, spec 13.1 subset). Bearer service/user tokens map to a subject and roles (OIDC arrives in
+P7.2: the same role checks then read the token's claims). Every POST needs an `Idempotency-Key`; a repeat returns the
+first answer. Responses carry ids, hashes and verdicts; obligation spans are returned only to roles allowed to see the
+circular's text, and every read is limited by the artefact's label (RESTRICTED is never served here).
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import FastAPI, Header, Request
+from fastapi.responses import JSONResponse
+
+from services.contracts import errors
+from services.contracts.models import Decision, RuleRef
+from services.registry.labels import Label
+
+MAX_UPLOAD = 10 * 1024 * 1024
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+@dataclass(frozen=True)
+class Principal:
+    subject: str
+    roles: frozenset[str]
+
+
+def _err(status: int, code: str, msg: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {"code": code, "message": msg}})
+
+
+_STATUS = {errors.NotFound: 404, errors.Conflict: 409, errors.PolicyViolation: 403, errors.SchemaFailure: 400}
+
+
+def create_app(*, users: dict[str, tuple[str, list[str]]], port, registry, audit, upload_root: Path,
+               approvals=None) -> FastAPI:
+    """`users`: sha256(token) -> (subject, roles). `approvals`: P6.4 approval service (signs tokens on approve)."""
+    app = FastAPI(title="Regulatory Rule Engine API", version="0.1.0")
+    seen: dict[tuple[str, str], tuple[int, dict]] = {}
+    upload_root = Path(upload_root)
+
+    def who(authorization: str | None) -> Principal | None:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            return None
+        digest = hashlib.sha256(authorization[7:].strip().encode()).hexdigest()
+        for h, (subject, roles) in users.items():
+            if hmac.compare_digest(h, digest):
+                return Principal(subject, frozenset(roles))
+        return None
+
+    def guard(p: Principal | None, *roles: str) -> JSONResponse | None:
+        if p is None:
+            return _err(401, "unauthenticated", "missing or invalid bearer token")
+        if not p.roles & set(roles):
+            return _err(403, "forbidden", f"needs one of the roles {sorted(roles)}")
+        return None
+
+    def mapped(e: Exception) -> JSONResponse:
+        for cls, code in _STATUS.items():
+            if isinstance(e, cls):
+                return _err(code, cls.__name__, str(e)[:300])
+        raise e
+
+    def idempotent(p: Principal, key: str | None, fn):
+        if not key or not _ID.match(key):
+            return _err(400, "idempotency_key_required", "POST needs an Idempotency-Key header (1-64 safe chars)")
+        if (p.subject, key) in seen:
+            code, body = seen[(p.subject, key)]
+            return JSONResponse(status_code=code, content=body)
+        try:
+            code, body = fn()
+        except Exception as e:  # noqa: BLE001 - mapped to the error taxonomy, else re-raised
+            return mapped(e)
+        seen[(p.subject, key)] = (code, body)
+        return JSONResponse(status_code=code, content=body)
+
+    def readable(artifact: str) -> bool:
+        try:
+            return registry.label_of(artifact) < Label.RESTRICTED
+        except errors.NotFound:
+            return True
+
+    @app.post("/circulars")
+    async def submit(request: Request, authorization: str | None = Header(default=None),
+                     idempotency_key: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "analyst")) is not None:
+            return g
+        body = await request.json()
+
+        def run():
+            cid, case_id = str(body.get("circular_id", "")), str(body.get("case_id", ""))
+            if not (_ID.match(cid) and _ID.match(case_id)):
+                raise errors.SchemaFailure("circular_id and case_id must be 1-64 safe characters")
+            try:
+                data = base64.b64decode(str(body.get("content_b64", "")), validate=True)
+            except ValueError:
+                raise errors.SchemaFailure("content_b64 is not base64") from None
+            if not data or len(data) > MAX_UPLOAD:
+                raise errors.SchemaFailure("document is empty or larger than 10 MB")
+            name = "uploads/" + hashlib.sha256(data).hexdigest() + (".pdf" if data.startswith(b"%PDF-") else ".txt")
+            (upload_root / "uploads").mkdir(parents=True, exist_ok=True)
+            (upload_root / name).write_bytes(data)
+            port.start(case_id, cid, p.subject, name)
+            return 202, {"case_id": case_id, "status": port.status(case_id)["stage"]}
+        return idempotent(p, idempotency_key, run)
+
+    @app.get("/cases/{case_id}")
+    async def case(case_id: str, authorization: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "analyst", "approver", "auditor")) is not None:
+            return g
+        try:
+            st = port.status(case_id)
+        except Exception as e:  # noqa: BLE001
+            return mapped(e)
+        out = {k: st.get(k) for k in ("stage", "rule_hash", "circular_id", "status", "parent_ref", "applicability",
+                                      "impact_id", "pack_id", "risk_tier")}
+        if st.get("rule"):
+            out["rule"] = st["rule"]
+            out["lineage"] = registry.lineage(RuleRef(**st["rule"])).model_dump(mode="json")
+        return out
+
+    @app.get("/cases/{case_id}/obligations")
+    async def obligations(case_id: str, authorization: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "analyst", "policy_owner")) is not None:
+            return g
+        try:
+            ids = port.status(case_id).get("obligation_ids", [])
+            obs = registry.get_obligations(ids) if ids else []
+        except Exception as e:  # noqa: BLE001
+            return mapped(e)
+        return {"obligations": [{"id": o.id, "clause_id": o.clause_id, "modality": o.modality, "actor": o.actor,
+                                 "automatable": o.automatable, "span_hash": o.span_hash,
+                                 "span": o.span_text if readable(f"obligation:{o.id}") else None}
+                                for o in obs]}
+
+    @app.get("/rules/{rule_id}/versions/{version}/impact")
+    async def impact(rule_id: str, version: int, case_id: str, authorization: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "approver", "auditor")) is not None:
+            return g
+        try:
+            st = port.status(case_id)
+            ref = st.get("rule") or {}
+            if (ref.get("rule_id"), ref.get("version")) != (rule_id, version):
+                raise errors.NotFound("no such rule version in this case")
+            rep = registry.get_impact_report(st["impact_id"])
+        except Exception as e:  # noqa: BLE001
+            return mapped(e)
+        data = rep.model_dump(mode="json")
+        if not readable(rep.id):
+            data["top_new_alerts"] = []  # samples stay out when the report is RESTRICTED (real data)
+        return data
+
+    @app.post("/rules/{rule_id}/versions/{version}/decision")
+    async def decide(rule_id: str, version: int, request: Request, authorization: str | None = Header(default=None),
+                     idempotency_key: str | None = Header(default=None)):
+        p = who(authorization)
+        if (g := guard(p, "approver")) is not None:
+            return g
+        body = await request.json()
+
+        def run():
+            case_id = str(body.get("case_id", ""))
+            st = port.status(case_id)
+            ref = RuleRef(**st["rule"]) if st.get("rule") else None
+            if ref is None or (ref.rule_id, ref.version) != (rule_id, version):
+                raise errors.NotFound("no such rule version awaiting a decision in this case")
+            d = Decision(approver=p.subject, decision=body.get("decision"), rule_hash=str(body.get("rule_hash")),
+                         comment=str(body.get("comment", ""))[:2000])
+            port.decide(case_id, p.subject, d.decision, d.rule_hash, d.comment)   # maker-checker + hash binding
+            approval_id = registry.record_approval(case_id, ref, d)              # author can never approve
+            out = {"case_id": case_id, "approval_id": approval_id, "decision": d.decision}
+            if d.decision == "approve" and approvals is not None:
+                tok = approvals.issue(case_id, ref, d, p)
+                out["approval_ref"] = tok
+            return 200, out
+        return idempotent(p, idempotency_key, run)
+
+    @app.get("/audit")
+    async def audit_trail(authorization: str | None = Header(default=None), case_id: str | None = None):
+        p = who(authorization)
+        if (g := guard(p, "auditor")) is not None:
+            return g
+        rep = audit.verify()
+        events = [e for e in audit.events if case_id is None or e.case_id == case_id][-500:]
+        return {"verified": rep.ok, "count": rep.count, "head": audit.head(),
+                "events": [e.model_dump(mode="json") for e in events]}
+
+    return app

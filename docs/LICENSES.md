@@ -29,7 +29,7 @@ must be re-checked when image tags are pinned.
 | pdfminer.six 20260107 | MIT | permissive | pip metadata (License-Expression), 2026-12-11. pdfplumber dependency. |
 | Pillow 13.0.0 | MIT-CMU (HPND-style) | permissive | pip metadata, 2026-12-11. pdfplumber dependency. |
 | pypdfium2 5.15.2 | BSD-3-Clause, Apache-2.0 (+ PDFium BSD-3 and its bundled deps) | permissive | pip metadata, 2026-12-11. pdfplumber dependency. |
-| cryptography 51.0.1, cffi 2.1.1, pycparser 3.12, charset-normalizer 3.5.3 | Apache-2.0 OR BSD-3 / MIT-0 / BSD-3 / MIT | permissive | pip metadata, 2026-12-11. pdfminer.six dependencies. |
+| cryptography 51.0.1 (direct dependency since P6.4: Ed25519 approval tokens), cffi 2.1.1, pycparser 3.12, charset-normalizer 3.5.3 | Apache-2.0 OR BSD-3 / MIT-0 / BSD-3 / MIT | permissive | pip metadata, 2026-12-11. pdfminer.six dependencies. |
 | opentelemetry-api, opentelemetry-sdk 1.46.1, opentelemetry-semantic-conventions 0.67b1 | Apache-2.0 | permissive | pip metadata, 2026-12-11. P3.5 (owner approved API + SDK only). |
 | typing-extensions 4.16.0 | PSF-2.0 | permissive | pip metadata, 2026-12-11 (was unverified). |
 

@@ -17,6 +17,7 @@ dependencies = [
   "pdfplumber>=0.11",
   "opentelemetry-api>=1.40",
   "opentelemetry-sdk>=1.40",
+  "cryptography>=42",
 ]
 
 [project.optional-dependencies]

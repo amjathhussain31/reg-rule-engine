@@ -1,0 +1,111 @@
+"""Approval tokens (P6.4, invariant 4): Ed25519-signed, bound to the rule hash, single use, short-lived.
+
+Decided here (FAST BUILD, within D1-D10/ADR 0001-0003; owner design points of P1.1):
+- The signing key lives only in the governance component (`ApprovalService`), never in an agent worker (27.5 put
+  `issue_approval_token` on agents-light; that queue is NOT used for it).
+- The token never travels through Temporal history or API responses: callers get an `approval_ref`
+  (`token:<uuid>`), and only the deployment zone resolves it (`TokenVault.redeem`) and verifies it.
+- A token is issued only for an `approve` decision by a subject with the approver role who is neither the case's
+  requester nor the rule's author, for the exact rule hash the approver reviewed.
+Token format: base64url(canonical claims JSON) "." base64url(Ed25519 signature over those bytes).
+"""
+from __future__ import annotations
+
+import base64
+import json
+import secrets
+import uuid
+from datetime import UTC, datetime, timedelta
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
+from services.contracts import errors
+from services.contracts.models import ApprovalClaims, ApprovalToken, Decision, RuleRef
+from services.contracts.registry_support import identity as normalise_subject
+
+TTL = timedelta(hours=24)
+
+
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _unb64(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _canonical(claims: ApprovalClaims) -> bytes:
+    return json.dumps(claims.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode()
+
+
+class TokenVault:
+    """Issued tokens by reference. Only the deployment zone may call `redeem`."""
+
+    def __init__(self):
+        self._tokens: dict[str, ApprovalToken] = {}
+
+    def put(self, token: ApprovalToken) -> str:
+        ref = f"token:{uuid.uuid4()}"
+        self._tokens[ref] = token
+        return ref
+
+    def redeem(self, ref: str) -> ApprovalToken:
+        try:
+            return self._tokens[ref]
+        except KeyError:
+            raise errors.NotFound("unknown approval reference") from None
+
+
+class ApprovalService:
+    def __init__(self, private_key: Ed25519PrivateKey, registry, vault: TokenVault, *,
+                 engines: tuple[str, ...] = ("sandbox",), max_stage: str = "shadow", clock=lambda: datetime.now(UTC)):
+        self._key, self.registry, self.vault = private_key, registry, vault
+        self.engines, self.max_stage, self.clock = list(engines), max_stage, clock
+
+    def issue(self, case_id: str, ref: RuleRef, decision: Decision, principal) -> str:
+        if decision.decision != "approve":
+            raise errors.PolicyViolation("tokens are issued for approvals only")
+        if "approver" not in principal.roles or decision.approver != principal.subject:
+            raise errors.PolicyViolation("only the approving subject with the approver role gets a token")
+        if decision.rule_hash != ref.rule_hash:
+            raise errors.Conflict("the decision is for a different rule hash")
+        case = self.registry.get_case(case_id)
+        who = normalise_subject(principal.subject)
+        if who in (normalise_subject(case.requested_by), normalise_subject(case.author)):
+            raise errors.PolicyViolation("maker-checker: requester or author cannot approve")
+        now = self.clock()
+        claims = ApprovalClaims(case_id=case_id, rule_id=ref.rule_id, version=ref.version, rule_hash=ref.rule_hash,
+                                approver=principal.subject, role="approver", target_engines=self.engines,
+                                max_stage=self.max_stage, issued_at=now, expires_at=now + TTL,
+                                nonce=secrets.token_urlsafe(16))
+        body = _canonical(claims)
+        tok = ApprovalToken(token=f"{_b64(body)}.{_b64(self._key.sign(body))}", claims=claims)
+        return self.vault.put(tok)
+
+
+class TokenVerifier:
+    """Deployment zone only. Holds the PUBLIC key and the used-nonce set (single use)."""
+
+    def __init__(self, public_key: Ed25519PublicKey):
+        self._pub = public_key
+        self._used: set[str] = set()
+
+    def verify(self, token: ApprovalToken, expected_rule_hash: str, engine: str, now: datetime) -> ApprovalClaims:
+        try:
+            body_b64, sig_b64 = token.token.get_secret_value().split(".")
+            body = _unb64(body_b64)
+            self._pub.verify(_unb64(sig_b64), body)
+            claims = ApprovalClaims.model_validate(json.loads(body))
+        except (ValueError, InvalidSignature):
+            raise errors.PolicyViolation("approval token is not validly signed") from None
+        if claims.rule_hash != expected_rule_hash:
+            raise errors.PolicyViolation("approval token is bound to a different rule hash")
+        if engine not in claims.target_engines:
+            raise errors.PolicyViolation("approval token does not cover this engine")
+        if not claims.issued_at <= now < claims.expires_at:
+            raise errors.PolicyViolation("approval token is expired or not yet valid")
+        if claims.nonce in self._used:
+            raise errors.PolicyViolation("approval token was already used")
+        self._used.add(claims.nonce)
+        return claims
