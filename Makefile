@@ -1,4 +1,4 @@
-.PHONY: up down app test test-fast fuzz lint schemas check-schemas compose-lint
+.PHONY: up down app test test-fast fuzz lint schemas check-schemas compose-lint opa-test
 PY ?= python3
 
 up:            ## start the infrastructure stack
@@ -9,6 +9,10 @@ app:           ## infrastructure + gateway + workers
 	docker compose --profile app up -d --build
 test-fast:     ## everything except the 100k-record differential and fuzz runs
 	$(PY) -m pytest -m "not slow" -q
+OPA ?= opa
+opa-test:      ## Rego policy tests: make opa-test OPA=/path/to/opa
+	$(OPA) test policies/opa -v
+
 test:          ## full suite
 	$(PY) -m pytest -q
 fuzz:          ## differential fuzzing with a fresh seed: make fuzz SEED=123

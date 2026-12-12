@@ -16,7 +16,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P6 built (P6.1-P6.6 ticked). **Next: P7.1** OPA policies with `opa test`.
+- **Phase:** P7 in progress (P7.1 ticked). **Next: P7.2** Keycloak realm and roles; API enforces them.
 - **P6 gate (2026-12-12):** MET in-process: `tests/integration/test_deployment.py::test_p6_gate_scripted_run_circular_to_shadow_all_audited`
   (circular PDF -> 14 obligations -> mappings -> rule -> validation -> pinned backtest -> pack -> approval (maker-checker) ->
   Ed25519 token -> sandbox shadow; lineage complete clause..deployment; audit chain verifies). NOT RUN: the same path under
@@ -50,6 +50,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P6.5: rollback = pop of the per-rule pointer history (artefacts never deleted); shadow mode writes a would-fire log, no alerts.
   - P6.6: deployment verifies the token BEFORE anything else; a token is consumed by any verified attempt, even one refused later (e.g. live requested with a shadow-only token): a new approval is then needed (fail closed).
   - P6.1: after authoring, a follow-up mapping links obligation -> rule (mappings are immutable), completing lineage; rule selection prefers automatable obligations with a threshold.
+  - P7.1: runtime evaluation through the `opa` binary (`opa eval`) or an OPA server later; any OPA error = denial (fail closed). Risk tier HIGH (2 distinct approvers) for blocking guardrails, critic high findings, or a new rule for a critical obligation.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -303,7 +304,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - **Gate:** one scripted run: circular in -> obligations -> rule -> backtest -> approval -> shadow, all audited
 
 ### P7 Governance and rollout (spec 8.4, 10)
-- [ ] P7.1 OPA policies (maker-checker, risk tiers, prod gates, route validation) with `opa test`
+- [x] P7.1 OPA policies (maker-checker, risk tiers, prod gates, route validation) with `opa test` (2026-12-12: `policies/opa/*.rego`; `make opa-test OPA=<opa 1.23.1>` -> PASS 24/24; runtime `services/governance/gates.py` (`opa eval`, fail closed), `pytest tests/unit/test_governance_opa.py` 5 passed incl. the real `routes.yaml`; API decision consults the Rego maker-checker; CI downloads opa pinned by sha256)
 - [ ] P7.2 Keycloak realm and roles; API enforces them
 - [ ] P7.3 `RolloutWorkflow`: canary stages, monitors, auto-halt, rollback, resume signal
 - **Gate:** breach scenario halts and rolls back automatically; self-approval denied; deploy without token rejected;

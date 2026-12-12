@@ -16,7 +16,13 @@ jobs:
       - run: ruff check .
       - run: PYTHONPATH=. python tools/export_schemas.py --check
       - run: PYTHONPATH=. python tools/check_compose.py
-      - run: python -m pytest -m "not slow" -q
+      - name: install opa 1.23.1 (pinned by sha256; Rego policy tests, P7.1)
+        run: |
+          curl -sSfL -o /tmp/opa https://github.com/open-policy-agent/opa/releases/download/v1.23.1/opa_linux_amd64_static
+          echo "28e00fd0db09f55ebed607fbb8b94071ade8a01b98827a8133657b576220e237  /tmp/opa" | sha256sum -c -
+          chmod +x /tmp/opa
+          /tmp/opa test policies/opa
+      - run: OPA_BIN=/tmp/opa python -m pytest -m "not slow" -q -rs
   database:              # PostgreSQL schema and registry tests and the schema mutation check (P1.2, P1.3)
     runs-on: ubuntu-latest
     timeout-minutes: 30    # was 15: run 48557170406 hit the limit in the schema mutation check (tests had passed)

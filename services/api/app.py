@@ -37,7 +37,7 @@ _STATUS = {errors.NotFound: 404, errors.Conflict: 409, errors.PolicyViolation: 4
 
 
 def create_app(*, users: dict[str, tuple[str, list[str]]], port, registry, audit, upload_root: Path,
-               approvals=None) -> FastAPI:
+               approvals=None, gates=None) -> FastAPI:
     """`users`: sha256(token) -> (subject, roles). `approvals`: P6.4 approval service (signs tokens on approve)."""
     app = FastAPI(title="Regulatory Rule Engine API", version="0.1.0")
     seen: dict[tuple[str, str], tuple[int, dict]] = {}
@@ -174,6 +174,14 @@ def create_app(*, users: dict[str, tuple[str, list[str]]], port, registry, audit
                 raise errors.NotFound("no such rule version awaiting a decision in this case")
             d = Decision(approver=p.subject, decision=body.get("decision"), rule_hash=str(body.get("rule_hash")),
                          comment=str(body.get("comment", ""))[:2000])
+            if gates is not None:   # the same Rego policy that CI tests decides here (P7.1); fails closed
+                from services.contracts.registry_support import identity
+                case = registry.get_case(case_id)
+                ok, why = gates.maker_checker(
+                    {"requested_by": identity(case.requested_by), "author": identity(case.author)},
+                    {"id": identity(p.subject), "roles": sorted(p.roles)}, d.decision)
+                if not ok:
+                    raise errors.PolicyViolation("; ".join(why) or "policy denied")
             port.decide(case_id, p.subject, d.decision, d.rule_hash, d.comment)   # maker-checker + hash binding
             approval_id = registry.record_approval(case_id, ref, d)              # author can never approve
             out = {"case_id": case_id, "approval_id": approval_id, "decision": d.decision}

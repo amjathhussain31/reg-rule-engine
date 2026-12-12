@@ -48,10 +48,12 @@ def api(tmp_path):
     from services.approval.tokens import ApprovalService, TokenVault
     vault = TokenVault()
     approvals = ApprovalService(Ed25519PrivateKey.generate(), reg, vault)
-    app = create_app(users=users, port=InlinePort(steps), registry=reg, audit=audit, upload_root=tmp_path,
+    app_port = InlinePort(steps)
+    app = create_app(users=users, port=app_port, registry=reg, audit=audit, upload_root=tmp_path,
                      approvals=approvals)
     client = TestClient(app)
     client.vault = vault
+    client.port = app_port
     return client, reg, audit
 
 
@@ -107,3 +109,24 @@ def test_withdrawn_circular_stops_at_not_applicable(api):
     c, *_ = api
     r = submit(c, case="case-k", file="kyc-amendment-2024.pdf", cid="RBI-KYC-AMEND-2024")
     assert r.json()["status"] == "NotApplicable"
+
+
+def test_opa_maker_checker_runs_at_runtime_and_fails_closed(tmp_path, api):
+    from services.governance.gates import OpaGates, find_opa
+    c, reg, audit = api
+    submit(c)
+    ref = c.get("/cases/case-1", headers=H("tok-approver")).json()["rule"]
+    url = f"/rules/{ref['rule_id']}/versions/{ref['version']}/decision"
+    body = {"case_id": "case-1", "decision": "approve", "rule_hash": ref["rule_hash"]}
+    users = {hashlib.sha256(t.encode()).hexdigest(): v for t, v in USERS.items()}
+
+    def app_with(gates):
+        return TestClient(create_app(users=users, port=c.port, registry=reg, audit=audit, upload_root=tmp_path,
+                                     gates=gates))
+
+    broken = app_with(OpaGates(opa_bin=str(tmp_path / "no-opa")))       # OPA unavailable -> denied, never allowed
+    r = broken.post(url, headers={**H("tok-approver"), "Idempotency-Key": "o1"}, json=body)
+    assert r.status_code == 403 and "opa" in r.text
+    if find_opa():
+        ok = app_with(OpaGates()).post(url, headers={**H("tok-approver"), "Idempotency-Key": "o2"}, json=body)
+        assert ok.status_code == 200
