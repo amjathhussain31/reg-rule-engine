@@ -1,5 +1,6 @@
-"""CaseWorkflow: one per circular. Temporal owns durability and time; LangGraph (WP7) will run
-inside the agent activities. Workflow code is deterministic: no I/O, no clocks, no randomness."""
+"""CaseWorkflow: one per circular. Temporal owns durability and time; the agents run inside activities as small
+bounded loops (spec 7.2, D3). Workflow code is deterministic: no I/O, no clocks, no randomness. Activities are called
+by their catalogue names (contracts 27.5) and exchange IDs and hashes only (P6.1)."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -8,11 +9,10 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from . import activities as act
     from .models import TQ_AGENTS_GPU, TQ_AGENTS_LIGHT, TQ_BACKTEST, CaseInput, CaseResult, Decision
 
 AGENT_RETRY = RetryPolicy(maximum_attempts=3, initial_interval=timedelta(seconds=2), backoff_coefficient=2.0,
-                          non_retryable_error_types=["PolicyViolation", "SchemaFailure"])
+                          non_retryable_error_types=["PolicyViolation", "SchemaFailure", "GroundingFailure"])
 FAST_RETRY = RetryPolicy(maximum_attempts=3, non_retryable_error_types=["SchemaFailure"])
 NO_RETRY = RetryPolicy(maximum_attempts=1)
 
@@ -25,50 +25,55 @@ class CaseWorkflow:
         self._rule_hash: str | None = None
         self._decision: Decision | None = None
 
+    async def _act(self, name: str, args: list, queue: str, minutes: int, retry: RetryPolicy):
+        return await workflow.execute_activity(name, args=args, task_queue=queue,
+                                               start_to_close_timeout=timedelta(minutes=minutes), retry_policy=retry)
+
     @workflow.run
     async def run(self, inp: CaseInput) -> CaseResult:
         self._input = inp
-        cid = inp.circular_id
+        cid, case = inp.circular_id, inp.case_id
 
-        await workflow.execute_activity(act.ingest, cid, task_queue=TQ_AGENTS_LIGHT,
-                                        start_to_close_timeout=timedelta(minutes=5), retry_policy=FAST_RETRY)
+        ing = await self._act("ingest_circular", [case, inp.requested_by, inp.source, cid], TQ_AGENTS_LIGHT, 5,
+                              FAST_RETRY)
         self._stage = "Ingested"
-
-        applic = await workflow.execute_activity(act.check_applicability, cid, task_queue=TQ_AGENTS_GPU,
-                                                 start_to_close_timeout=timedelta(minutes=10),
-                                                 retry_policy=AGENT_RETRY)
-        if not applic["applicable"]:
-            self._stage = "NotApplicable"
-            return CaseResult(case_id=inp.case_id, status="NotApplicable")
+        app = await self._act("check_applicability", [case, cid, ing["status"], ing["parent_ref"]], TQ_AGENTS_GPU, 10,
+                              AGENT_RETRY)
+        if app["verdict"] != "applies":
+            self._stage = "NotApplicable" if app["verdict"] == "not_applies" else "NeedsHuman"
+            return CaseResult(case_id=case, status=self._stage)
         self._stage = "ApplicabilityChecked"
 
-        await workflow.execute_activity(act.extract_obligations, cid, task_queue=TQ_AGENTS_GPU,
-                                        start_to_close_timeout=timedelta(minutes=15), retry_policy=AGENT_RETRY)
+        ex = await self._act("extract_obligations", [case, cid], TQ_AGENTS_GPU, 15, AGENT_RETRY)
+        if not ex["obligation_ids"]:
+            self._stage = "NoObligations"
+            return CaseResult(case_id=case, status=self._stage)
         self._stage = "ObligationsExtracted"
-        await workflow.execute_activity(act.map_policies, cid, task_queue=TQ_AGENTS_GPU,
-                                        start_to_close_timeout=timedelta(minutes=15), retry_policy=AGENT_RETRY)
+        maps = await self._act("map_policies", [case, ex["obligation_ids"]], TQ_AGENTS_GPU, 15, AGENT_RETRY)
         self._stage = "Mapped"
-        rule = await workflow.execute_activity(act.author_rule, cid, task_queue=TQ_AGENTS_GPU,
-                                               start_to_close_timeout=timedelta(minutes=20), retry_policy=AGENT_RETRY)
+        ref = await self._act("author_rule", [case, maps, ing["draftable"]], TQ_AGENTS_GPU, 20, AGENT_RETRY)
+        if ref is None:
+            self._stage = "NoRuleDrafted"
+            return CaseResult(case_id=case, status=self._stage)
         self._stage = "Authored"
-        self._rule_hash = await workflow.execute_activity(
-            act.validate_rule_activity, rule, task_queue=TQ_AGENTS_LIGHT,
-            start_to_close_timeout=timedelta(minutes=2), retry_policy=FAST_RETRY)
+        val = await self._act("validate_rule", [case, ref], TQ_AGENTS_LIGHT, 2, FAST_RETRY)
+        if not val["ok"]:
+            self._stage = "RuleInvalid"
+            return CaseResult(case_id=case, status=self._stage, rule_hash=ref["rule_hash"])
+        self._rule_hash = ref["rule_hash"]
         self._stage = "Validated"
-        bt = await workflow.execute_activity(act.backtest, rule, task_queue=TQ_BACKTEST,
-                                             start_to_close_timeout=timedelta(minutes=30), retry_policy=NO_RETRY)
+        bt = await self._act("run_backtest", [case, ref], TQ_BACKTEST, 30, NO_RETRY)
         self._stage = "Backtested"
-        await workflow.execute_activity(act.build_evidence_pack, args=[inp.case_id, self._rule_hash, bt],
-                                        task_queue=TQ_AGENTS_LIGHT, start_to_close_timeout=timedelta(minutes=2),
-                                        retry_policy=FAST_RETRY)
+        pk = await self._act("build_evidence_pack", [case, ref, bt["impact_id"], ex["critic"], ex["clarifications"]],
+                             TQ_AGENTS_LIGHT, 2, FAST_RETRY)
 
         self._stage = "PendingApproval"
         await workflow.wait_condition(lambda: self._decision is not None)  # waits days or weeks, durably
         d = self._decision
         status = {"approve": "Approved", "reject": "Rejected", "changes": "ChangesRequested"}[d.decision]
         self._stage = status
-        return CaseResult(case_id=inp.case_id, status=status, rule_hash=self._rule_hash, backtest=bt,
-                          approver=d.approver)
+        return CaseResult(case_id=case, status=status, rule_hash=self._rule_hash, backtest=bt, approver=d.approver,
+                          pack_id=pk["pack_id"], impact_id=bt["impact_id"])
 
     @workflow.update
     async def decide(self, d: Decision) -> str:

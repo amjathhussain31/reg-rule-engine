@@ -62,7 +62,34 @@ async def env():
 
 
 @pytest.fixture
-async def workers(env):
+async def workers(env, tmp_path):
+    """Real activities (P6.1) on in-memory components and a scripted model: no network, no provider key."""
+    from datetime import date
+    from pathlib import Path
+
+    from data.generator import generate
+    from services.agents.applicability import BankProfile
+    from services.contracts.fakes.audit import InMemoryAuditLog
+    from services.contracts.fakes.registry import InMemoryRegistry
+    from services.rules.backtest import Backtester
+    from services.rules.snapshot import ParquetSnapshotStore
+    from services.rules.snapshot_registration import create_and_pin
+    from services.workflow.case_steps import CaseDeps, CaseSteps, DocumentStore
+    from services.workflow.temporal import real_activities
+    from tests.agents_helpers import GOOD_8A_RULE, TaskClient, emandate_extraction
+
+    reg, audit = InMemoryRegistry(), InMemoryAuditLog()
+    store = ParquetSnapshotStore(tmp_path / "snap")
+    create_and_pin(store, reg, "snapshot:wf", generate(2000, seed=4), actor="registrar", synthetic=True,
+                   masking="none")
+    real_activities.configure(CaseSteps(CaseDeps(
+        registry=reg, audit=audit, documents=DocumentStore(Path(__file__).resolve().parents[2] / "samples"),
+        author=TaskClient({"extraction": emandate_extraction, "policy_mapping": {"verdict": "GAP", "cited": []},
+                           "rule_authoring": GOOD_8A_RULE}),
+        critic=TaskClient({"extraction_critic": {"findings": []}}, model="cloud-fast"),
+        profile=BankProfile(id="B", licence="scheduled_commercial_bank", products=["cards", "upi"],
+                            roles=["issuer", "payment_system_participant"]),
+        backtester=Backtester(store, registry=reg), snapshot_id="snapshot:wf", effective_from=date(2026, 4, 21))))
     ex = ThreadPoolExecutor(max_workers=8)
     ws = [build_worker(env.client, role, ex) for role in ROLES]
     for w in ws:
@@ -71,11 +98,15 @@ async def workers(env):
     for w in reversed(ws):
         await w.__aexit__(None, None, None)
     ex.shutdown()
+    real_activities.configure(None)
 
 
 async def start(env, circular="CIR-1", requested_by="maker"):
+    # NA-* circulars are the withdrawn KYC amendment (never applies); the others are the live e-mandate framework
+    source = "rbi/kyc-amendment-2024.pdf" if circular.startswith("NA-") else "rbi/emandate-framework-2026.pdf"
     return await env.client.start_workflow(
-        CaseWorkflow.run, CaseInput(case_id=f"case-{circular}", circular_id=circular, requested_by=requested_by),
+        CaseWorkflow.run, CaseInput(case_id=f"case-{circular}", circular_id=circular, requested_by=requested_by,
+                                    source=source),
         id=f"wf-{circular}", task_queue=TQ_ORCHESTRATION)
 
 
@@ -94,6 +125,7 @@ async def test_happy_path_waits_for_a_different_approver(env, workers):
     assert out == "accepted"
     res = await h.result()
     assert res.status == "Approved" and res.approver == "checker" and res.backtest["evaluators_agree"]
+    assert res.pack_id and res.pack_id.startswith("pack:") and res.rule_hash == st["rule_hash"]
 
 
 async def test_self_approval_and_wrong_hash_are_rejected(env, workers):

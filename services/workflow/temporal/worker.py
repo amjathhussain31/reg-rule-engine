@@ -1,4 +1,5 @@
 """Workers. One process per role so GPU, backtest and orchestration capacity scale independently.
+Activity workers call `wiring.steps_from_env()` to build their components.
 The `deploy` task queue is intentionally NOT served here: only deployment-zone workers (WP10) poll it.
 
     WORKER_ROLE=orchestration|agents-light|agents-gpu|backtest python -m services.workflow.temporal.worker
@@ -12,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from . import activities as act
+from . import real_activities as act
 from .models import TQ_AGENTS_GPU, TQ_AGENTS_LIGHT, TQ_BACKTEST, TQ_ORCHESTRATION
 from .workflows import CaseWorkflow
 
@@ -32,6 +33,10 @@ def build_worker(client: Client, role: str, executor: ThreadPoolExecutor) -> Wor
 
 async def main() -> None:
     role = os.environ["WORKER_ROLE"]
+    if role != "orchestration":
+        from .wiring import steps_from_env
+
+        act.configure(steps_from_env())
     client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"),
                                   namespace=os.environ.get("TEMPORAL_NAMESPACE", "default"))
     with ThreadPoolExecutor(max_workers=8) as ex:

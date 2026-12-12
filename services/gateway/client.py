@@ -37,6 +37,15 @@ class HttpGatewayClient:
         self._token, self._case = service_token, case_id
         self._http = client or httpx.Client(timeout=timeout_s)
 
+    def for_case(self, case_id: str) -> HttpGatewayClient:
+        """The same gateway and session, for another case (the case id travels in X-Case-Id)."""
+        c = object.__new__(HttpGatewayClient)
+        c.__dict__.update(self.__dict__)
+        if not case_id:
+            raise ValueError("a case id is required")
+        c._case = case_id
+        return c
+
     def chat(self, task: str, input_artifacts: Sequence[str], messages: Sequence[dict],
              exclude_families: Sequence[str] = ()) -> ChatResult:
         if not input_artifacts:

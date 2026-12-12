@@ -118,3 +118,18 @@ def test_unparseable_error_body_and_malformed_success_and_transport_failure():
     with pytest.raises(errors.TransientProviderError) as e:
         c.chat("extraction", ["pub"], MSG)
     assert "secret-host" not in str(e.value)
+
+
+def test_for_case_rescopes_the_case_header_and_keeps_the_session():
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers["X-Case-Id"])
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]},
+                              headers={"X-Model-Used": "m", "X-Data-Class": "public"})
+    base = HttpGatewayClient("http://gw", "t", "case-a", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    base.for_case("case-b").chat("extraction", ["pub"], MSG)
+    base.chat("extraction", ["pub"], MSG)
+    assert seen == ["case-b", "case-a"]
+    with pytest.raises(ValueError):
+        base.for_case("")

@@ -15,6 +15,7 @@ class CaseInput:
     case_id: str
     circular_id: str
     requested_by: str  # the maker; cannot approve their own case
+    source: str = ""  # document reference in the worker's document store (P6.1)
 
 
 @dataclass
@@ -28,7 +29,9 @@ class Decision:
 @dataclass
 class CaseResult:
     case_id: str
-    status: str  # NotApplicable | Approved | Rejected | ChangesRequested
+    status: str  # NotApplicable | NeedsHuman | NoObligations | NoRuleDrafted | RuleInvalid | Approved | Rejected | ...
     rule_hash: str | None = None
     backtest: dict = field(default_factory=dict)
     approver: str | None = None
+    pack_id: str | None = None
+    impact_id: str | None = None

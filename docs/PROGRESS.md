@@ -38,6 +38,9 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P5.5: three nullable STRING fields (`txn.mandate`, `txn.auth`, `txn.purpose`) instead of booleans: both evaluators already treat strings identically; generator uses a separate random stream so older seeds keep their values.
   - P5: extractor sends clauses in batches of ~3,000 characters and repairs quote at most 4,000 characters of the previous answer (free-tier token limits, accuracy).
   - P5: `PatientClient` (eval only) waits on provider rate limits; production retry policy stays in the gateway/Temporal.
+  - P6.1: case steps are plain Python (`CaseSteps`), Temporal activities are thin wrappers registered under the 27.5 catalogue names; the old stub activities stay for their tests.
+  - P6.1: one rule per case: the first automatable (yes, then partial) obligation whose mapping is not COVERED/NON_AUTOMATABLE; the author sees the whole top-level clause (8 with 8(a), 8(b)).
+  - P6.1: snapshot creation + pin is one step (`snapshot_registration.create_and_pin`), pin taken from `create()`'s metadata, audited (closes review M2's P6 blocker for synthetic data).
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -281,9 +284,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - **Gate:** grounding 100%; recall/precision and compile-rate measured against section 1.4 targets
 
 ### P6 Walking skeleton end to end (demo milestone)
-- [ ] P6.1 `CaseWorkflow` on real activities, passing IDs not payloads
+- [x] P6.1 `CaseWorkflow` on real activities, passing IDs not payloads (2026-12-12: `services/workflow/case_steps.py` + `temporal/real_activities.py` + `wiring.py`; `pytest tests/integration/test_case_steps.py` 3 passed: e-mandate PDF -> applicability -> 14 grounded obligations -> mappings -> rule -> validate -> pinned backtest -> pack, lineage + verified audit chain; subsumed circular drafts nothing. Temporal workflow tests NOT RUN here (temporal.download blocked): CI runs them)
 - [ ] P6.2 API service: submit circular, case status, obligations, impact, decision (section 13.1 subset)
-- [ ] P6.3 Evidence pack builder
+- [x] P6.3 Evidence pack builder (2026-12-12: `services/evidence/pack.py`, deterministic id from (rule hash, impact id), lineage, impact summary, diff vs previous version, risk rank; covered by `tests/integration/test_case_steps.py`)
 - [ ] P6.4 `/decision` then build: approval token (Ed25519, bound to rule hash, single use)
 - [ ] P6.5 Sandbox rule engine + adapter (conformance kit)
 - [ ] P6.6 Deployment service on the `deploy` queue only; publish to shadow
