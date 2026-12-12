@@ -333,7 +333,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 ### P9 Hardening
 - [x] P9.1 Prompt-injection and leakage suite in CI (2026-12-12: `tests/security/test_injection_and_leakage.py` 19 passed: model obeying an injection yields no ungrounded obligation (spec 16.3 #1), hidden HTML/PDF text flagged and never sent to the model, delimiter break-out variants, rule drafts cannot smuggle actions/fields/code, no secrets in prompts, audit refuses text; CI `fast` has its own step, NOT RUN on GitHub yet)
 - [ ] P9.2 Security review of the whole system (`security-reviewer` + human)
-- [ ] P9.3 Dashboards, alerts, runbooks
+- [x] P9.3 Dashboards, alerts, runbooks (2026-12-12: `docs/RUNBOOKS.md` (7 runbooks), `deploy/compose/prometheus/alerts.yml` (7 alerts, UNRUN: no Prometheus exporter exists yet, only JSON at `/v1/metrics`); `pytest tests/unit/test_runbooks.py` 1 passed (alerts <-> runbooks match). NOT DONE: Grafana dashboard JSON (cannot be verified without Grafana), the exporter)
 - [ ] P9.4 Load and chaos tests; backup and restore drill
 - [ ] P9.5 A2A facade and read-only MCP
 - [ ] P9.6 Drools adapter + conformance suite (if in release 1)

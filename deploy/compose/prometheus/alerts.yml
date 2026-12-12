@@ -1,0 +1,40 @@
+# Alert rules (P9.3). UNRUN: needs the Prometheus exporter that is not built yet (the gateway serves JSON at /v1/metrics;
+# workers export nothing). Metric names below are the intended exported names: confirm them when the exporter lands.
+groups:
+  - name: regengine
+    rules:
+      - alert: RolloutHalted
+        expr: regengine_rollout_state{state=~"halted|rolled_back"} == 1
+        for: 1m
+        labels: {severity: page}
+        annotations: {summary: "A rollout halted and rolled back; a human must decide", runbook: "rollout-halted"}
+      - alert: RollbackUnverified
+        expr: regengine_rollout_rollback_unverified == 1
+        for: 0m
+        labels: {severity: page}
+        annotations: {summary: "Rollback not confirmed", runbook: "rollback-unverified"}
+      - alert: AuditChainBroken
+        expr: regengine_audit_chain_verified == 0
+        for: 0m
+        labels: {severity: page}
+        annotations: {summary: "Audit hash chain failed verification", runbook: "audit-chain-broken"}
+      - alert: GatewayDenialsSpike
+        expr: sum(rate(gateway_requests_total{outcome=~"denied|budget_exceeded"}[5m])) > 0.5
+        for: 10m
+        labels: {severity: ticket}
+        annotations: {summary: "Model gateway denying many requests", runbook: "gateway-denials-spike"}
+      - alert: ProviderCircuitOpen
+        expr: regengine_gateway_circuit_open == 1
+        for: 5m
+        labels: {severity: ticket}
+        annotations: {summary: "A model provider circuit is open", runbook: "provider-outage"}
+      - alert: ApprovalQueueStale
+        expr: regengine_cases_pending_approval_oldest_age_seconds > 86400
+        for: 15m
+        labels: {severity: ticket}
+        annotations: {summary: "A case waited more than 24 h for a decision", runbook: "approval-queue-stale"}
+      - alert: BacktestGuardrailFlag
+        expr: regengine_backtest_guardrail_flags > 0
+        for: 0m
+        labels: {severity: info}
+        annotations: {summary: "A pack carries a guardrail flag", runbook: "backtest-guardrail-flag"}
