@@ -16,8 +16,11 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P5 built (P5.1-P5.6 ticked). **Next: P6.1** `CaseWorkflow` on real activities, passing IDs not payloads.
-  P6 gate: one scripted run circular in -> obligations -> rule -> backtest -> approval -> shadow, all audited.
+- **Phase:** P6 built (P6.1-P6.6 ticked). **Next: P7.1** OPA policies with `opa test`.
+- **P6 gate (2026-12-12):** MET in-process: `tests/integration/test_deployment.py::test_p6_gate_scripted_run_circular_to_shadow_all_audited`
+  (circular PDF -> 14 obligations -> mappings -> rule -> validation -> pinned backtest -> pack -> approval (maker-checker) ->
+  Ed25519 token -> sandbox shadow; lineage complete clause..deployment; audit chain verifies). NOT RUN: the same path under
+  Temporal (workflow tests skipped here and in CI, see Waiting on the owner), Postgres-backed API wiring, live LLM in the loop.
 - **P5 gate (measured, live, 2026-12-11):** grounding 100% MET; critical recall 100% MET (target 95%); precision 50% NOT
   MET (target 90%: most "extra" items are finer-grained real obligations that the sparse gold set does not list, e.g.
   4(a) first sentence, 6(c) AFA validation, 8(b)); applicability 100% MET; compile 100% MET; rule semantic match 0/1:
@@ -44,6 +47,9 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P6.4 (decided in FAST BUILD): signing key only in the governance `ApprovalService`; the token never travels through Temporal or the API (callers get `token:<uuid>`; the deployment zone redeems it); TTL 24 h; engines `sandbox`, max stage `shadow` until P7 gates exist.
   - P6.4: used-nonce set is in memory per verifier process; a persistent nonce table is needed before more than one deploy worker runs.
   - P6.2: tokens -> (subject, roles) from configuration until Keycloak (P7.2); role names analyst, approver, auditor, policy_owner.
+  - P6.5: rollback = pop of the per-rule pointer history (artefacts never deleted); shadow mode writes a would-fire log, no alerts.
+  - P6.6: deployment verifies the token BEFORE anything else; a token is consumed by any verified attempt, even one refused later (e.g. live requested with a shadow-only token): a new approval is then needed (fail closed).
+  - P6.1: after authoring, a follow-up mapping links obligation -> rule (mappings are immutable), completing lineage; rule selection prefers automatable obligations with a threshold.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -292,8 +298,8 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - [x] P6.2 API service: submit circular, case status, obligations, impact, decision (section 13.1 subset) (2026-12-12: `services/api/`; `pytest tests/integration/test_api.py` 3 passed: submit -> PendingApproval -> decision with roles, idempotency keys, maker-checker, hash binding, audit endpoint verifies the chain; runs on `InlinePort`; `TemporalPort` NOT RUN)
 - [x] P6.3 Evidence pack builder (2026-12-12: `services/evidence/pack.py`, deterministic id from (rule hash, impact id), lineage, impact summary, diff vs previous version, risk rank; covered by `tests/integration/test_case_steps.py`)
 - [x] P6.4 approval token (Ed25519, bound to rule hash, single use) (2026-12-12: `services/approval/tokens.py`; `pytest tests/unit/test_approval_tokens.py` 7 passed: one use only, other hash/engine/expired/tampered/foreign key refused, requester/author (incl. full-width forms) get no token; API returns only `token:<uuid>` references)
-- [ ] P6.5 Sandbox rule engine + adapter (conformance kit)
-- [ ] P6.6 Deployment service on the `deploy` queue only; publish to shadow
+- [x] P6.5 Sandbox rule engine + adapter (conformance kit) (2026-12-12: `services/deployment/engine.py`, `conformance.py`; `pytest tests/unit/test_sandbox_engine.py` 5 passed: approval binding, shadow raises no alerts, rollback = pointer flip with nothing deleted, tampered artefact refused, conformance passes for the sandbox and catches a wrong engine, UNSUPPORTED counted not approximated)
+- [x] P6.6 Deployment service on the `deploy` queue only; publish to shadow (2026-12-12: `services/deployment/service.py`, `worker.py`; `pytest tests/integration/test_deployment.py` 5 passed incl. the P6 gate script and an import scan for invariant 1)
 - **Gate:** one scripted run: circular in -> obligations -> rule -> backtest -> approval -> shadow, all audited
 
 ### P7 Governance and rollout (spec 8.4, 10)

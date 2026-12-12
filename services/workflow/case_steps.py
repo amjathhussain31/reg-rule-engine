@@ -144,10 +144,11 @@ class CaseSteps:
                 continue
             ob = self.d.registry.get_obligations([m.obligation_id.split(":", 1)[1]])[0]
             if ob.automatable in order:
-                cands.append((order[ob.automatable], ob.clause_id, ob, m))
+                cands.append(((order[ob.automatable], ob.threshold is None, ob.clause_id), ob, m))
         if not cands:
             return None
-        _, _, ob, m = sorted(cands, key=lambda t: (t[0], t[1]))[0]
+        # measurable first: fully automatable, then with a threshold (a monitorable limit), then clause order
+        _, ob, m = sorted(cands, key=lambda t: t[0])[0]
         clause = self.d.registry.get_clause(ob.clause_id)
         context = self._clause_family(ob.clause_id) or normalize_ws(clause.text)
         circular_id = ob.clause_id.split("/", 1)[0]
@@ -158,6 +159,14 @@ class CaseSteps:
                         attempts_count=res.attempts)
             return None
         ref = self.d.registry.put_rule_version(res.rule, case_id, AUTHOR_ACTOR)
+        # mappings are immutable: a follow-up mapping links the obligation to the drafted rule (lineage, invariant 3)
+        import uuid
+
+        from services.contracts.ids import make_id, rule_artifact_id
+        linked = m.model_copy(update={
+            "id": make_id("mapping", str(uuid.uuid5(uuid.UUID(m.id.split(":", 1)[1]), ref.rule_hash))),
+            "rule_ids": [rule_artifact_id(ref.rule_id, ref.version)], "backtestable": True})
+        self.d.registry.put_mapping(case_id, linked)
         self._audit(case_id, "rule.drafted", f"rule:{ref.rule_id}@{ref.version}", actor=AUTHOR_ACTOR, role="agent",
                     after_hash=ref.rule_hash, attempts_count=res.attempts)
         return ref.model_dump()
