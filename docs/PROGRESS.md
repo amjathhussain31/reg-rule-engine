@@ -16,7 +16,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P8 built; P9.1, P9.3 and the P9 scenario gate built. **Next: P9.4** load/chaos tests and a backup-restore drill, then P9.5 (A2A facade, read-only MCP), P9.6 (Drools: needs Java, likely skipped), P10; P9.2 is the single final security pass at the very end. CI runs for `a6132dc`..`e28a507` (new `console` job, security step) to be checked first.
+- **Phase:** P8 built; P9.1, P9.3 and the P9 scenario gate built. **Next: P9.5** (A2A facade, read-only MCP), P9.6 (Drools: needs Java, likely skipped), P10; P9.2 is the single final security pass at the very end. CI runs for `a6132dc`..`e28a507` (new `console` job, security step) to be checked first.
 - **P8 gate (2026-12-12):** a reviewer completes a case in a real browser: MET in-process (`tests/integration/test_console_gate.py`: requester refused, approver reads all tabs, approves, halts). NOT RUN: against Keycloak/Postgres/Temporal, the CI `console` job (needs a push).
 - **P7 gate (2026-12-12):** breach halts and rolls back automatically: MET (`test_rollout.py::test_breach_halts_and_rolls_back_automatically_then_waits_for_a_human`);
   self-approval denied: MET (API on static tokens and OIDC, OPA maker_checker, approval service); deploy without token
@@ -335,7 +335,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - [x] P9.1 Prompt-injection and leakage suite in CI (2026-12-12: `tests/security/test_injection_and_leakage.py` 19 passed: model obeying an injection yields no ungrounded obligation (spec 16.3 #1), hidden HTML/PDF text flagged and never sent to the model, delimiter break-out variants, rule drafts cannot smuggle actions/fields/code, no secrets in prompts, audit refuses text; CI `fast` has its own step, NOT RUN on GitHub yet)
 - [ ] P9.2 Security review of the whole system (`security-reviewer` + human)
 - [x] P9.3 Dashboards, alerts, runbooks (2026-12-12: `docs/RUNBOOKS.md` (7 runbooks), `deploy/compose/prometheus/alerts.yml` (7 alerts, UNRUN: no Prometheus exporter exists yet, only JSON at `/v1/metrics`); `pytest tests/unit/test_runbooks.py` 1 passed (alerts <-> runbooks match). NOT DONE: Grafana dashboard JSON (cannot be verified without Grafana), the exporter)
-- [ ] P9.4 Load and chaos tests; backup and restore drill
+- [x] P9.4 Load and chaos tests; backup and restore drill (2026-12-12: `tests/load/` 3 passed: 100k-record backtest 4.8 s and hash-identical on rerun; exhaustive gateway chaos (every provider-failure combination x public/internal/restricted x hybrid/local_only): internal never reaches cloud, restricted reaches nothing, typed errors only; `tests/db/test_backup_restore.py` 1 passed: pg_dump, drop schema, pg_restore -> audit chain verifies to the same head, lineage equal, immutability trigger back, chain keeps growing. NOT RUN: Temporal/Docker chaos (kill a worker), load on the API, restore on a separate server; the CI `database` job needs a pg_dump matching the service's major version)
 - [ ] P9.5 A2A facade and read-only MCP
 - [ ] P9.6 Drools adapter + conformance suite (if in release 1)
 - **Gate:** the 9 critical scenarios of section 16.3 automated and passing
