@@ -16,7 +16,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   strongest text model listed); critic = `qwen/qwen3.8-27b` (Alibaba/Qwen family, a different family as ADR 0001 requires).
   Not used: `gpt-oss-20b`/`safeguard-20b` (same family as the author), `allam-2-7b` (4k context), prompt-guard, whisper, orpheus
   (not chat-text models). Already in `policies/models/routes.yaml`.
-- **Phase:** P8 built (P8.1-P8.3 ticked). **Next: P9.1** prompt-injection and leakage suite in CI.
+- **Phase:** P8 built (P8.1-P8.3 ticked). **Next: P9.2** whole-system security review (`security-reviewer`; the single final pass is at the very end per `CLAUDE.md`, so P9.2 is deferred to it), then P9.3.
 - **P8 gate (2026-12-12):** a reviewer completes a case in a real browser: MET in-process (`tests/integration/test_console_gate.py`: requester refused, approver reads all tabs, approves, halts). NOT RUN: against Keycloak/Postgres/Temporal, the CI `console` job (needs a push).
 - **P7 gate (2026-12-12):** breach halts and rolls back automatically: MET (`test_rollout.py::test_breach_halts_and_rolls_back_automatically_then_waits_for_a_human`);
   self-approval denied: MET (API on static tokens and OIDC, OPA maker_checker, approval service); deploy without token
@@ -62,6 +62,7 @@ Evidence rule: a task is ticked only with the command that proved it.
   - P8.1: React 18 + TypeScript + Vite in `console/`, no router, no chart library (inline bars), no UI kit; API serves the built `console/dist` same-origin (`console_dir`); dev proxy `/api` -> :8000.
   - P8.2/3: sign-in = paste a bearer token kept in sessionStorage (OIDC PKCE login needs a running Keycloak: waiting on the owner); the console never shows a signed token (only the `token:<uuid>` reference); one idempotency key per decision button per page view.
   - P8: approver role may read obligations (needs the clause text to decide; span still gated by label); rollout halt/rollback/resume/abandon = `RolloutControl` signals, approver only, audited as `stage.rollout_<action>_requested`; resume only from halted/rolled_back (invariant 7). Under Temporal these become workflow signals (NOT RUN).
+  - P9.1: `delimit()` neutralises every spelling of the `<document` open/close tag (case, spaces) by replacing `<` with U+2039 (the old exact-string replace missed `</DOCUMENT>`); suite in `tests/security/`, own CI step.
   - P3.5: no OTel exporter dependency; metrics read in-process and served at `/v1/metrics`; case/artefact ids never attributes.
 
 ## Tags for the owner to create on GitHub
@@ -330,7 +331,7 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
 - **Gate:** a reviewer completes a case end to end in the browser
 
 ### P9 Hardening
-- [ ] P9.1 Prompt-injection and leakage suite in CI
+- [x] P9.1 Prompt-injection and leakage suite in CI (2026-12-12: `tests/security/test_injection_and_leakage.py` 19 passed: model obeying an injection yields no ungrounded obligation (spec 16.3 #1), hidden HTML/PDF text flagged and never sent to the model, delimiter break-out variants, rule drafts cannot smuggle actions/fields/code, no secrets in prompts, audit refuses text; CI `fast` has its own step, NOT RUN on GitHub yet)
 - [ ] P9.2 Security review of the whole system (`security-reviewer` + human)
 - [ ] P9.3 Dashboards, alerts, runbooks
 - [ ] P9.4 Load and chaos tests; backup and restore drill

@@ -22,6 +22,8 @@ jobs:
           echo "28e00fd0db09f55ebed607fbb8b94071ade8a01b98827a8133657b576220e237  /tmp/opa" | sha256sum -c -
           chmod +x /tmp/opa
           /tmp/opa test policies/opa
+      - name: prompt-injection and leakage suite (P9.1)
+        run: python -m pytest tests/security -q
       - run: OPA_BIN=/tmp/opa python -m pytest -m "not slow" -q -rs
   console:               # approval console: type check, build, unit tests, browser gate (P8)
     runs-on: ubuntu-latest
