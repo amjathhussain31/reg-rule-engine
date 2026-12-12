@@ -824,7 +824,7 @@ The system is a **modular monolith plus a few isolated services** (workflow/API,
 
 **Environments \[P\]:** `dev` (laptop, Compose), `test` (CI), `staging` (production-shaped, synthetic or masked data, sandbox engine), `prod` (bank). Promotion by immutable image digest and rule-bundle version.
 
-**Local stack (`docker-compose.yml`) \[**unrun**: Docker was unavailable when it was written\]:** PostgreSQL with pgvector (init script enables the extension), Temporal **dev** server (ports 7233 gRPC, 8233 UI, SQLite file), OPA (8181), Keycloak `start-dev` (8080), MinIO (9000, console 9001), Prometheus (9090), Grafana (3000). Profile `app` adds the gateway (uvicorn on 8000) and four Temporal workers (one per role). Image tags are **unpinned** and credentials are dev-only defaults; pin to reviewed versions or digests before sharing. `make compose-lint` checks references without Docker.
+**Local stack (`docker-compose.yml`) \[**unrun**: Docker was unavailable when it was written\]:** PostgreSQL with pgvector (init script enables the extension), Temporal **dev** server (ports 7233 gRPC, 8233 UI, SQLite file), OPA (8181), Keycloak `start-dev` (8080), MinIO (9000, console 9001), Prometheus (9090), Grafana (3000). Profile `app` adds the gateway (uvicorn on 8000) and four Temporal workers (one per role). Image tags are pinned (digests not recorded: needs Docker); credentials are dev-only defaults, and Grafana needs `GRAFANA_ADMIN_PASSWORD`. `make compose-lint` checks references without Docker.
 
 **Make targets:** `up`, `down`, `app`, `test`, `test-fast`, `fuzz SEED=n`, `lint`, `schemas`, `check-schemas`, `compose-lint`.
 
@@ -883,20 +883,20 @@ reg-rule-engine/
 
 | WP | Scope | Status |
 | --- | --- | --- |
-| WP1 | Compose stack, CI, make targets, licence check | **Partial.** Files written; Compose and CI never run; licence ledger done **\[V\]**; Temporal dev server only; no OTel collector, Loki or Langfuse |
-| WP2 | Schemas, registry, lineage, audit chain | **Partial.** Pydantic contracts, label join, grounding check, schema export **\[V\]**. No Postgres tables, Alembic, lineage queries or audit hash chain **\[N\]** |
-| WP3 | DSL, compilers, linter, differential harness | **Core done \[V\].** Not yet: the lint pass (overlap, shadowing, unreachable, unbounded window), AST-level conflict analysis |
-| WP4 | Ingestion, parsing, clause tree, retrieval, embeddings | **Not started** |
-| WP5 | Synthetic data, masking, backtest, impact | **Partial.** Generator and a DuckDB backtest inside an activity **\[V\]**. No snapshot masking, snapshot hashing, impact metrics, segment reports, `UNBACKTESTABLE` detection |
-| WP6 | Model gateway | **Skeleton done \[V\]**; items in the section 9.6 right-hand column are missing |
-| WP7 | Agents, gold set | **Not started** (stubs only) |
-| WP8 | Temporal workflows | **`CaseWorkflow` written, unrun**; no `RolloutWorkflow`, no workflow versioning tests |
-| WP9 | OPA, approval tokens, maker-checker, evidence pack, RBAC | **Not started** (maker-checker exists only in the update validator) |
-| WP10 | Deployment service, sandbox engine and adapter, shadow, canary, monitors, rollback | **Not started** |
-| WP11 | Approval console | **Not started** |
-| WP12 | Drools adapter and conformance suite | **Not started** |
-| WP13 | Hardening, injection suite, chaos, load, DR, runbooks | **Not started** |
-| WP14 | A2A facade, read-only MCP | **Not started** |
+| WP1 | Compose stack, CI, make targets, licence check | **Built, partly run.** CI green on GitHub (jobs `fast`, `differential`, `database`, `supply-chain`; `console` job added, not yet seen green); SBOM and licence ledger done (`docs/sbom`, `docs/LICENSES.md`); images pinned by tag, digests and the Compose stack **never run** (no Docker); no OTel exporter (metrics JSON at `/v1/metrics`) |
+| WP2 | Schemas, registry, lineage, audit chain | **Done \[V\].** Postgres schema and Alembic migrations 0001-0008, Postgres `Registry` and hash-chained audit log, lineage query, snapshot pins, privilege separation (runtime role), backup/restore drill |
+| WP3 | DSL, compilers, linter, differential harness | **Done \[V\].** Linter, diff and conflict analysis added; differential, fuzz and mutation checks |
+| WP4 | Ingestion, parsing, clause tree, retrieval, embeddings | **Done \[V\]** with deviations: pdfplumber; hashing embedder (not neural); hybrid pgvector + full text; amendment supersession detection built, not wired into the workflow |
+| WP5 | Synthetic data, masking, backtest, impact | **Done \[V\].** Snapshot store, masking, pins, result hash, guardrails, `UNBACKTESTABLE` |
+| WP6 | Model gateway | **Done \[V\]** for Groq (public data only): cache, retry, breaker, labels from Postgres, OTel in-process; no provider yet meets ADR 0001 for bank data |
+| WP7 | Agents, gold set | **Done, quality partly below target.** Precision 50% vs 90% and rule semantic match 0/1 (see `docs/FINAL_REPORT.md`); gold set labelled by Claude |
+| WP8 | Temporal workflows | **`CaseWorkflow` and `RolloutWorkflow` written; never run under Temporal** (test server download blocked here and in CI). The same logic runs in-process (`CaseSteps`, `run_rollout`) and is tested there |
+| WP9 | OPA, approval tokens, maker-checker, evidence pack, RBAC | **Done \[V\]**: Rego policies with `opa test`, Ed25519 single-use tokens, Keycloak realm export and OIDC verification (Keycloak itself not run) |
+| WP10 | Deployment service, sandbox engine and adapter, shadow, canary, monitors, rollback | **Done for the sandbox engine \[V\]**; no real bank engine; nonce store in memory |
+| WP11 | Approval console | **Done \[V\]** (React + TypeScript, browser gate test); sign-in by pasted token until Keycloak runs |
+| WP12 | Drools adapter and conformance suite | **Decided out of release 1**; the conformance kit exists |
+| WP13 | Hardening, injection suite, chaos, load, DR, runbooks | **Done \[V\] in-process**: injection and leakage suite, 9 critical scenarios, exhaustive gateway chaos, 100k backtest, backup/restore drill, runbooks and alert rules (no exporter yet). Final security review pending |
+| WP14 | A2A facade, read-only MCP | **Built \[V\]** from this document's description; not checked against the A2A and MCP specifications |
 
 ### 18.2 Sprint 1 backlog outcome
 

@@ -342,9 +342,9 @@ audit suites have their own mutation tools (`mutation_check_pg_registry.py`, `mu
   **Gate status (2026-12-12): 9/9 automated in-process** (`pytest tests/scenarios` 9 passed with OPA 1.23.1). Limits: #9 proves only registry state + no double deployment, the durable wait under Temporal is NOT RUN; #7 failover uses fake adapters; #2 not wired into the workflow; #4 relies on OPA (test skips without the binary). P9.2 is the final security pass; P9.4-P9.6 open.
 
 ### P10 Release
-- [ ] P10.1 Pin images, SBOM, licence ledger final
-- [ ] P10.2 Final evaluation report and demo script
-- [ ] P10.3 Master Context updated to match the code
+- [x] P10.1 Pin images, SBOM, licence ledger final (2026-12-12: `docs/sbom/*.cdx.json`, `tools/make_sbom.sh`, `tests/unit/test_licence_ledger.py` 1 passed (no GPL/AGPL/SSPL; weak copyleft only psycopg (ADR 0003), certifi, fqdn), `docs/LICENSES.md` updated. Images are pinned by TAG; DIGESTS NOT recorded: need Docker (P0.4 commands)
+- [x] P10.2 Final evaluation report and demo script (2026-12-12: `docs/FINAL_REPORT.md`, `docs/DEMO.md`, `tools/demo_console.py` ran: served `/cases` with the demo case; the click-through itself is covered by the browser gate test)
+- [x] P10.3 Master Context updated to match the code (2026-12-12: section 18.1 work-package table rewritten to the real status; compose pin sentence fixed. Sections 4-17 NOT re-read line by line against the code: known differences are listed in `docs/FINAL_REPORT.md` and in the Decisions above)
 - **Gate:** release candidate tagged; demo rehearsed
 
 ## Done

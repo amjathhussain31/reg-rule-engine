@@ -35,6 +35,12 @@ must be re-checked when image tags are pinned.
 | PyJWT 2.15.1 | MIT | permissive | pip metadata (License-Expression), 2026-12-12. P7.2 OIDC token verification. |
 | Console (P8, `console/package-lock.json`): react 18.3, react-dom, scheduler, loose-envify, js-tokens (runtime, shipped) | MIT | permissive | package.json licence fields, 2026-12-12. |
 | Console build/test only, not shipped: vite 5, @vitejs/plugin-react, vitest 2, typescript 5 (Apache-2.0), esbuild, rollup, babel (tree: 86 MIT, 6 ISC, 3 Apache-2.0, 1 BSD-3, 1 CC-BY-4.0) | MIT / Apache-2.0 / ISC / BSD-3 | permissive; CC-BY-4.0 is `caniuse-lite` browser DATA used at build time only | scanned `node_modules` package.json, 2026-12-12. |
+| cyclonedx-bom 9.0.2 (SBOM tool, dev only) | Apache-2.0 | permissive | pip metadata, 2026-12-12. Its dependency fqdn is MPL-2.0 (build tool, not shipped). |
+| certifi 2026.11.20 | MPL-2.0 | weak copyleft (file-level) | pip metadata, 2026-12-12. CA bundle data, unmodified. |
+| psycopg, psycopg-binary, psycopg-pool 3.3.x | LGPL-3.0-only | weak copyleft | SBOM 2026-12-12 (resolves the earlier "unverified"): imported unmodified, ADR 0003. |
+| pypdfium2 5.15.2 | BSD-3-Clause / Apache-2.0 | permissive | SBOM lists no licence field; see its row above. |
+
+**SBOM (P10.1, 2026-12-12):** `docs/sbom/python.cdx.json` (81 components) and `docs/sbom/console.cdx.json` (runtime npm deps); `tests/unit/test_licence_ledger.py` fails on GPL/AGPL/SSPL or any unreviewed weak copyleft. Regenerate: `tools/make_sbom.sh`.
 
 **Not yet verified:** PostgreSQL server itself, vLLM, Ollama, every LLM model licence (chosen only after the
 parity harness exists), Redis/Valkey (not used), Docker base images.
