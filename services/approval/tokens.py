@@ -62,8 +62,9 @@ class ApprovalService:
                  engines: tuple[str, ...] = ("sandbox",), max_stage: str = "shadow", clock=lambda: datetime.now(UTC)):
         self._key, self.registry, self.vault = private_key, registry, vault
         self.engines, self.max_stage, self.clock = list(engines), max_stage, clock
+        self._approvers: dict[str, set[str]] = {}   # rule hash -> distinct approvers (in memory, like the nonce set)
 
-    def issue(self, case_id: str, ref: RuleRef, decision: Decision, principal) -> str:
+    def _mint(self, case_id: str, ref: RuleRef, decision: Decision, principal, max_stage: str) -> str:
         if decision.decision != "approve":
             raise errors.PolicyViolation("tokens are issued for approvals only")
         if "approver" not in principal.roles or decision.approver != principal.subject:
@@ -74,14 +75,33 @@ class ApprovalService:
         who = normalise_subject(principal.subject)
         if who in (normalise_subject(case.requested_by), normalise_subject(case.author)):
             raise errors.PolicyViolation("maker-checker: requester or author cannot approve")
+        self._approvers.setdefault(ref.rule_hash, set()).add(who)
         now = self.clock()
         claims = ApprovalClaims(case_id=case_id, rule_id=ref.rule_id, version=ref.version, rule_hash=ref.rule_hash,
                                 approver=principal.subject, role="approver", target_engines=self.engines,
-                                max_stage=self.max_stage, issued_at=now, expires_at=now + TTL,
+                                max_stage=max_stage, issued_at=now, expires_at=now + TTL,
                                 nonce=secrets.token_urlsafe(16))
         body = _canonical(claims)
         tok = ApprovalToken(token=f"{_b64(body)}.{_b64(self._key.sign(body))}", claims=claims)
         return self.vault.put(tok)
+
+    def issue(self, case_id: str, ref: RuleRef, decision: Decision, principal) -> str:
+        return self._mint(case_id, ref, decision, principal, self.max_stage)
+
+    def issue_stage(self, case_id: str, ref: RuleRef, decision: Decision, principal, stage: str,
+                    required_approvers: int) -> str:
+        """Canary or live authority (P9.2 review B2). Only after `required_approvers` DISTINCT approvers (the tier's
+        number from the OPA gate) have each been issued an approval for this rule hash; none of them the requester or
+        author. The count is held in memory, like the nonce set (a persistent store is needed for several workers)."""
+        if stage not in ("canary", "live"):
+            raise errors.SchemaFailure("stage tokens are for canary or live")
+        if required_approvers < 1:
+            raise errors.SchemaFailure("at least one approver is required")
+        ref_tok = self._mint(case_id, ref, decision, principal, stage)
+        have = len(self._approvers.get(ref.rule_hash, set()))
+        if have < required_approvers:
+            raise errors.PolicyViolation(f"{stage} needs {required_approvers} distinct approvers, has {have}")
+        return ref_tok
 
 
 class TokenVerifier:
@@ -91,7 +111,8 @@ class TokenVerifier:
         self._pub = public_key
         self._used: set[str] = set()
 
-    def verify(self, token: ApprovalToken, expected_rule_hash: str, engine: str, now: datetime) -> ApprovalClaims:
+    def verify(self, token: ApprovalToken, expected_rule_hash: str, engine: str, now: datetime, *,
+               consume: bool = True) -> ApprovalClaims:
         try:
             body_b64, sig_b64 = token.token.get_secret_value().split(".")
             body = _unb64(body_b64)
@@ -107,5 +128,6 @@ class TokenVerifier:
             raise errors.PolicyViolation("approval token is expired or not yet valid")
         if claims.nonce in self._used:
             raise errors.PolicyViolation("approval token was already used")
-        self._used.add(claims.nonce)
+        if consume:   # publish consumes; stage activation (consume=False) re-checks signature, hash, engine, expiry
+            self._used.add(claims.nonce)
         return claims

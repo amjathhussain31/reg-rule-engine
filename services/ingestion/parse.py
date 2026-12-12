@@ -211,14 +211,24 @@ def _join(path: list[str]) -> str:
 _BLOCK = {"p", "div", "li", "ul", "ol", "br", "tr", "table", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6",
           "blockquote", "pre", "header", "footer", "dd", "dt", "dl"}
 _SKIP = {"script", "style", "head", "template", "noscript"}
-_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|rem|%)?\s*(?:;|$)",
-                           re.IGNORECASE)
+# Anything a human reader would not see (P9.2 review M2): display/visibility, zero size, zero opacity, white or
+# transparent text (white-on-white), text pushed off screen, clipped boxes. Over-matching is the safe direction: the
+# text is excluded from the clauses and the document is flagged for a human.
+_HIDDEN_STYLE = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt|em|rem|%)?\s*(?:;|$)"
+    r"|opacity\s*:\s*0(?:\.0+)?\s*(?:;|$)|(?<![-\w])color\s*:\s*(?:#fff(?:fff)?\b|white\b|transparent\b"
+    r"|rgba?\(\s*255\s*,\s*255\s*,\s*255)|(?:left|top|text-indent)\s*:\s*-\d{3,}"
+    r"|clip(?:-path)?\s*:|(?:height|width)\s*:\s*0(?:px)?\s*;[^\"]*overflow\s*:\s*hidden",
+    re.IGNORECASE)
+_STYLE_BLOCK = re.compile(r"<style[^>]*>(.*?)</style>", re.IGNORECASE | re.DOTALL)
+_CSS_RULE = re.compile(r"([^{}]+)\{([^{}]*)\}")
 _VOID = {"br", "hr", "img", "input", "meta", "link"}
 
 
 class _Html(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, hidden_selectors: frozenset[str] = frozenset()) -> None:
         super().__init__(convert_charrefs=True)
+        self.hidden_selectors = hidden_selectors   # ".cls" and "#id" that a <style> block hides
         self.out: list[str] = []
         self.hidden: list[str] = []
         self._stack: list[tuple[str, bool, bool]] = []   # (tag, skip, hidden)
@@ -226,8 +236,9 @@ class _Html(HTMLParser):
 
     def _flag(self, tag: str, attrs) -> tuple[bool, bool]:
         a = {k: (v or "") for k, v in attrs}
+        names = {"." + c for c in a.get("class", "").split()} | ({"#" + a["id"]} if a.get("id") else set())
         hidden = ("hidden" in a or a.get("aria-hidden", "").lower() == "true"
-                  or bool(_HIDDEN_STYLE.search(a.get("style", ""))))
+                  or bool(_HIDDEN_STYLE.search(a.get("style", ""))) or bool(names & self.hidden_selectors))
         return tag in _SKIP, hidden
 
     def handle_starttag(self, tag, attrs):
@@ -262,8 +273,17 @@ class _Html(HTMLParser):
         self.out.append(data)
 
 
+def _hidden_selectors(html: str) -> frozenset[str]:
+    out: set[str] = set()
+    for block in _STYLE_BLOCK.findall(html):
+        for sel, body in _CSS_RULE.findall(block):
+            if _HIDDEN_STYLE.search(body.strip() + ";"):
+                out |= set(re.findall(r"[.#][A-Za-z_][\w-]*", sel))
+    return frozenset(out)
+
+
 def html_to_text(html: str) -> tuple[str, list[str]]:
-    p = _Html()
+    p = _Html(_hidden_selectors(html))
     p.feed(html)
     p.close()
     text = "".join(p.out)

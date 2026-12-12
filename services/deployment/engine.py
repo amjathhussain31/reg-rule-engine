@@ -182,8 +182,14 @@ class SandboxAdapter:
         if a is None:
             raise errors.NotFound("artefact not published")
         hist = self.engine.active.get(a.rule_id, [])
-        while hist and hist[-1].rule_hash == receipt.rule_hash:   # every stage of this version (shadow, canaries)
-            hist.pop()
+        # EVERY pointer of this version, wherever it sits in the history (P9.2 review S1): a version buried under a
+        # newer publish must not come back when that one is rolled back later.
+        hist[:] = [p for p in hist if p.rule_hash != receipt.rule_hash]
+
+    def holds(self, receipt: Receipt) -> bool:
+        """True while any pointer of this artefact is in the rule's history (rollback verification)."""
+        a = self.engine.artifacts.get(receipt.rule_hash)
+        return a is not None and any(p.rule_hash == receipt.rule_hash for p in self.engine.active.get(a.rule_id, []))
 
     def current(self, rule_id: str) -> tuple[str, str] | None:
         hist = self.engine.active.get(rule_id) or []

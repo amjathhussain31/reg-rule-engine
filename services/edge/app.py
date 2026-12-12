@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import time
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -29,6 +30,7 @@ MCP_TOOLS = {
     "get_lineage": "Lineage ids of the case's rule (clause to deployment).",
 }
 MAX_BODY = 12 * 1024 * 1024
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 def canonical(obj) -> bytes:
@@ -92,6 +94,14 @@ def create_edge_app(
 ) -> FastAPI:
     """`peers`: allow-list of subjects (stable ids) that may call the edge at all."""
     app = FastAPI(title="Edge (A2A + MCP)", version="0.1.0")
+
+    @app.middleware("http")
+    async def _body_cap(request, call_next):   # P9.2 review M4: refuse oversized bodies before they are read
+        n = request.headers.get("content-length", "0")
+        if not n.isdigit() or int(n) > (MAX_BODY):
+            err = {"error": {"code": "too_large", "message": "request too large"}}
+            return JSONResponse(status_code=413, content=err)
+        return await call_next(request)
     limit = RateLimit(per_minute)
     card = signed_agent_card(base_url, signing_key)
 
@@ -111,16 +121,18 @@ def create_edge_app(
         try:
             return registry.label_of(artifact) < Label.RESTRICTED
         except errors.NotFound:
-            return True
+            return False   # unknown label: fail closed
 
     def impact(case_id: str, p) -> dict:
         if not p.roles & {"approver", "auditor"}:
             raise errors.PolicyViolation("needs the approver or auditor role")
         st = port.status(case_id)
         rep = registry.get_impact_report(st["impact_id"])
-        data = rep.model_dump(mode="json")
-        data["top_new_alerts"] = [] if not readable(rep.id) else data["top_new_alerts"]
-        return data
+        # External agents are models: nothing derived from RESTRICTED (real) data leaves, not even aggregates
+        # (P9.2 review B3). Only PUBLIC or INTERNAL-labelled reports are served at the edge.
+        if not readable(rep.id):
+            raise errors.PolicyViolation("this report is RESTRICTED and is not served to external agents")
+        return rep.model_dump(mode="json")
 
     @app.get("/.well-known/agent.json")
     async def agent_card():
@@ -147,6 +159,10 @@ def create_edge_app(
                     raise errors.PolicyViolation("needs the analyst role")
                 data = base64.b64decode(str(params.get("content_b64", "")), validate=True)
                 cid, case_id = str(params.get("circular_id", "")), str(params.get("case_id", ""))
+                if not (_ID.match(cid) and _ID.match(case_id)):   # ids reach prompts: same rule as the REST API
+                    raise errors.SchemaFailure("circular_id and case_id must be 1-64 safe characters")
+                if upload_root is None:
+                    raise errors.SchemaFailure("submitting is not configured on this edge")
                 if not data or len(data) > 10 * 1024 * 1024 or not cid or not case_id:
                     raise errors.SchemaFailure("circular_id, case_id and a document up to 10 MB are required")
                 name = "uploads/" + hashlib.sha256(data).hexdigest() + (".pdf" if data.startswith(b"%PDF-") else ".txt")

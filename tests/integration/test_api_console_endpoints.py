@@ -46,3 +46,10 @@ def test_rollout_controls_need_an_approver_and_are_audited(api, tmp_path):  # no
     trail = k.get("/audit", headers=H("tok-auditor")).json()
     assert trail["verified"] and {"stage.rollout_halt_requested", "stage.rollout_resume_requested"} <= {
         e["action"] for e in trail["events"]}
+
+
+def test_oversized_bodies_are_refused_before_reading(api):  # noqa: F811
+    c, *_ = api
+    r = c.post("/circulars", headers={**H("tok-analyst"), "Idempotency-Key": "big", "Content-Length": str(50_000_000)},
+               content=b"{}")
+    assert r.status_code == 413

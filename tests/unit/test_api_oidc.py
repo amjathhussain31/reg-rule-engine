@@ -70,11 +70,17 @@ def test_forged_signature_unknown_kid_garbage_and_alg_none_are_refused():
 
 
 def test_key_rotation_refreshes_the_jwks_and_an_unreachable_idp_fails_closed():
-    keys = [JWK]
-    a = OidcAuthenticator(ISS, AUD, lambda: {"keys": list(keys)})
+    keys, now, fetched = [JWK], [1000.0], []
+    a = OidcAuthenticator(ISS, AUD, lambda: fetched.append(1) or {"keys": list(keys)}, clock=lambda: now[0])
     assert a(token()) is not None
     keys.append(OTHER_JWK)
-    assert a(token(key=OTHER, kid="k2")) is not None        # new kid -> refetch
+    assert a(token(key=OTHER, kid="k2")) is None            # unknown kid inside the 30 s throttle: no IdP request
+    assert len(fetched) == 1
+    now[0] += 31
+    assert a(token(key=OTHER, kid="k2")) is not None        # new kid after the throttle -> refetch
+    for _ in range(50):
+        assert a(token(key=OTHER, kid="nope")) is None      # a flood of random kids costs at most one more fetch
+    assert len(fetched) == 2
     broken = OidcAuthenticator(ISS, AUD, lambda: (_ for _ in ()).throw(OSError("idp down")))
     assert broken(token()) is None
 

@@ -10,6 +10,7 @@ from datetime import timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
+from temporalio.exceptions import ApplicationError
 
 with workflow.unsafe.imports_passed_through():
     from services.contracts.models import RolloutPlan
@@ -29,6 +30,7 @@ class RolloutInput:
     engine: str
     receipt: dict
     plan: dict | None = None
+    stage_tokens: dict | None = None   # mode (shadow/canary/live) -> `token:<uuid>` reference (deploy zone redeems)
 
 
 @workflow.defn
@@ -38,15 +40,18 @@ class RolloutWorkflow:
 
     @workflow.run
     async def run(self, inp: RolloutInput) -> dict:
+        if inp.receipt.get("rule_hash") != inp.rule_hash:   # gates and monitors must judge the rule that is activated
+            raise ApplicationError("receipt and rule_hash differ", type="PolicyViolation", non_retryable=True)
         plan = RolloutPlan.model_validate(inp.plan) if inp.plan else DEFAULT_PLAN
 
         async def act(name, args, queue, minutes=5):
             return await workflow.execute_activity(name, args=args, task_queue=queue, retry_policy=RETRY,
                                                    start_to_close_timeout=timedelta(minutes=minutes))
 
+        tokens = inp.stage_tokens or {}
         ops = RolloutOps(
-            activate=lambda mode, pct: act("activate_rule", [inp.receipt, mode, pct], TQ_DEPLOY),
-            deactivate=lambda: act("deactivate_rule", [inp.receipt], TQ_DEPLOY),
+            activate=lambda mode, pct: act("activate_rule", [inp.receipt, mode, pct, tokens.get(mode, "")], TQ_DEPLOY),
+            deactivate=lambda: act("deactivate_rule", [inp.receipt, tokens.get("shadow", "")], TQ_DEPLOY),
             monitor=lambda stage: act("monitor_check", [inp.case_id, inp.rule_hash, stage], TQ_MONITOR),
             gate=lambda stage: act("evaluate_gates", [inp.case_id, inp.rule_hash, stage], TQ_GOVERNANCE),
             audit=lambda action, detail: act("record_rollout_audit", [inp.case_id, action, detail], TQ_GOVERNANCE),

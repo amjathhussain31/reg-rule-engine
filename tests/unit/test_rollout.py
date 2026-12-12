@@ -147,23 +147,64 @@ def test_monitor_band():
                              adapter_ok=False)["healthy"]
 
 
-def test_deploy_activities_activate_and_verified_deactivate():
+def test_deploy_activities_need_a_signed_token_for_the_stage_and_deactivate_is_verified():
+    import pytest
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from temporalio.exceptions import ApplicationError
     from temporalio.testing import ActivityEnvironment
 
+    from services.api.auth import Principal
+    from services.approval.tokens import ApprovalService, TokenVault, TokenVerifier
+    from services.contracts.fakes.audit import InMemoryAuditLog
+    from services.contracts.fakes.registry import InMemoryRegistry
+    from services.contracts.models import CaseInfo, Decision, RuleRef
     from services.deployment import worker
+    from services.deployment.service import DeploymentService
     r = Rig()
-    worker.configure_adapters({"sandbox": r.ad})
+    reg, audit, vault, key = InMemoryRegistry(), InMemoryAuditLog(), TokenVault(), Ed25519PrivateKey.generate()
+    reg.put_case(CaseInfo(id="c", requested_by="maker", author="agent"))
+    svc = ApprovalService(key, reg, vault, max_stage="shadow")
+    ref = RuleRef(rule_id="R-1", version=2, rule_hash=r.v2)
+    dec = lambda who: Decision(approver=who, decision="approve", rule_hash=r.v2)  # noqa: E731
+    p1, p2 = (Principal(w, frozenset({"approver"})) for w in ("checker1", "checker2"))
+    shadow_tok = svc.issue("c", ref, dec("checker1"), p1)
+    with pytest.raises(Exception, match="needs 2 distinct approvers"):          # one approver is not enough for canary
+        svc.issue_stage("c", ref, dec("checker1"), p1, "canary", 2)
+    canary_tok = svc.issue_stage("c", ref, dec("checker2"), p2, "canary", 2)
+    worker.configure(DeploymentService(reg, audit, vault, TokenVerifier(key.public_key()), {"sandbox": r.ad}))
+    rec_ = r.r2.model_dump(mode="json")
     try:
         env = ActivityEnvironment()
-        env.run(worker.activate_rule, r.r2.model_dump(mode="json"), "canary", 10)
+        for bad_mode, tok in (("canary", ""), ("canary", shadow_tok), ("live", canary_tok), ("canary", "token:nope")):
+            with pytest.raises(ApplicationError):
+                env.run(worker.activate_rule, rec_, bad_mode, 10, tok)
+        assert r.ad.current("R-1") == (r.v1, "live")                            # nothing changed
+        assert "auth.denied" in [e.action for e in audit.events]
+        env.run(worker.activate_rule, rec_, "canary", 10, canary_tok)
         assert r.ad.current("R-1") == (r.v2, "canary")
-        assert env.run(worker.deactivate_rule, r.r2.model_dump(mode="json")) is True
+        env.run(worker.activate_rule, rec_, "canary", 50, canary_tok)           # same approval, next canary step
+        with pytest.raises(ApplicationError):
+            env.run(worker.deactivate_rule, rec_, "")                       # no token, no rollback
+        assert env.run(worker.deactivate_rule, rec_, shadow_tok) is True
         assert r.ad.current("R-1") == (r.v1, "live")
     finally:
-        worker.configure_adapters({})
+        worker.configure(None)
 
 
 def test_rollout_workflow_module_imports_and_declares_the_signals():
     from services.rollout.workflow import RolloutWorkflow
     for name in ("halt", "rollback", "resume", "abandon", "status", "run"):
         assert hasattr(RolloutWorkflow, name)
+
+
+def test_rollback_removes_every_pointer_of_a_buried_version():
+    """P9.2 review S1: v1 live, v2 canary, v3 shadow on top; rolling back v2 must not bring it back later."""
+    r = Rig()
+    v3 = r.ad.translate(full(version=3, when="txn.amount > 7"))
+    r3 = r.ad.publish(v3, claims(v3))
+    r.ad.activate(r.r2, "canary", "pct:50")
+    r.ad.activate(r3, "shadow", "all")
+    r.ad.deactivate(r.r2)
+    assert not r.ad.holds(r.r2)
+    r.ad.deactivate(r3)
+    assert r.ad.current("R-1") == (r.v1, "live")

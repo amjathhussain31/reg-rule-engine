@@ -65,8 +65,10 @@ class PolicyMapper:
                 errs.append(f"{d['verdict']} must cite at least one retrieved hit")
             return (d["verdict"], [c for c in cited if c in by_id], str(d.get("explanation", ""))[:1000]), errs
 
-        res = bounded_repair(self.client, "policy_mapping", [make_id("obligation", ob.id)], msgs, check,
-                             self.max_repairs)
+        # EVERY quoted hit is a named input artefact, so the gateway joins its label into the data class (P9.2
+        # review B1): policy text is INTERNAL at least; an unregistered id is refused (fail closed).
+        artifacts = [make_id("obligation", ob.id)] + [f"{h.kind}:{h.doc_id}" for h in hits]
+        res = bounded_repair(self.client, "policy_mapping", artifacts, msgs, check, self.max_repairs)
         if res.value is None or res.leftover_errors:
             return Mapping(id=mid, obligation_id=oid, verdict="GAP", backtestable=bool(fields), required_fields=fields,
                            explanation="mapping could not be validated; treated as GAP for a human to review")

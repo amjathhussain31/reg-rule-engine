@@ -66,7 +66,7 @@ def test_live_circular_runs_from_intake_to_backtest_with_ids_only_and_full_audit
         assert a in actions
     assert audit.verify().ok
     for call in author.calls:                       # agents name labelled artefacts, never send raw data
-        assert all(a.startswith(("circular:", "obligation:")) for a in call["artifacts"])
+        assert all(a.startswith(("circular:", "obligation:", "mapping:", "policy:", "rule:")) for a in call["artifacts"])
 
 
 def test_subsumed_circular_drafts_no_rule(steps):

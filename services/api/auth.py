@@ -44,8 +44,9 @@ class StaticTokens:
 
 class OidcAuthenticator:
     def __init__(self, issuer: str, audience: str, fetch_jwks: Callable[[], dict], *, cache_s: int = 300,
-                 clock: Callable[[], float] = time.time):
+                 min_refetch_s: int = 30, clock: Callable[[], float] = time.time):
         self.issuer, self.audience, self.fetch, self.cache_s, self.clock = issuer, audience, fetch_jwks, cache_s, clock
+        self.min_refetch_s = min_refetch_s
         self._keys: dict[str, object] = {}
         self._at = -1e18
 
@@ -58,7 +59,10 @@ class OidcAuthenticator:
         self._keys, self._at = keys, self.clock()
 
     def _key(self, kid: str):
-        if kid not in self._keys or self.clock() - self._at > self.cache_s:
+        age = self.clock() - self._at
+        # an unknown kid refetches at most every `min_refetch_s` (P9.2 review M3: a flood of random kids must not
+        # become a flood of IdP requests); the cache itself still expires after `cache_s`
+        if (kid not in self._keys and age >= self.min_refetch_s) or age > self.cache_s:
             try:
                 self._refresh()
             except Exception:  # noqa: BLE001 - an unreachable IdP means nobody is authenticated

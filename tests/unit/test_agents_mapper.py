@@ -42,3 +42,13 @@ def test_citation_outside_the_hits_is_repaired_or_becomes_gap():
     assert r.verdict == "GAP" and len(c.calls) == 3 and "human" in r.explanation
     m2, _ = rig({"verdict": "COVERED", "cited": ["POL-INVENTED/1"]}, {"verdict": "GAP", "cited": []})
     assert m2.run(ob()).verdict == "GAP"
+
+
+def test_every_quoted_hit_is_a_named_input_artefact_so_the_gateway_sees_its_label():
+    """P9.2 review B1: policy text in the prompt must be declared, or its label never reaches the routing decision."""
+    m, c = rig({"verdict": "COVERED", "cited": ["POL-NOTIFY/2.1"], "explanation": "x"})
+    m.run(ob())
+    prompt, arts = c.calls[0]["messages"][1]["content"], c.calls[0]["artifacts"]
+    quoted = {line[1:].split("]")[0] for line in prompt.splitlines() if line.startswith("[") and "] (" in line}
+    assert quoted and all(any(a.endswith(":" + q) for a in arts) for q in quoted), (quoted, arts)
+    assert arts[0].startswith("obligation:")

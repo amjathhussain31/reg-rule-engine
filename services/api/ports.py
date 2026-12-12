@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from services.contracts import errors
+from services.contracts.registry_support import identity as normalise_subject
 from services.workflow.case_steps import CaseSteps
 
 
@@ -69,16 +70,21 @@ class InlinePort:
         ref = c.data.get("rule")
         return {"stage": c.stage, "rule_hash": ref["rule_hash"] if ref else None, **c.data}
 
-    def decide(self, case_id, approver, decision, rule_hash, comment):
+    def check_decide(self, case_id, approver, rule_hash):
+        """The checks of `decide` without the state change, so the API can record the approval first."""
         c = self.cases.get(case_id)
         if c is None:
             raise errors.NotFound(f"case {case_id}")
         if c.stage != "PendingApproval":
             raise errors.Conflict(f"case is not awaiting approval (stage={c.stage})")
-        if approver == c.requested_by:
+        if normalise_subject(approver) == normalise_subject(c.requested_by):
             raise errors.PolicyViolation("maker-checker: the requester cannot decide their own case")
         if rule_hash != c.data["rule"]["rule_hash"]:
             raise errors.Conflict("decision references a different rule hash than the one awaiting approval")
+
+    def decide(self, case_id, approver, decision, rule_hash, comment):
+        self.check_decide(case_id, approver, rule_hash)
+        c = self.cases[case_id]
         c.stage = {"approve": "Approved", "reject": "Rejected", "changes": "ChangesRequested"}[decision]
         return "accepted"
 

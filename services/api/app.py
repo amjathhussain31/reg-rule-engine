@@ -1,12 +1,15 @@
 """Internal REST API (P6.2, spec 13.1 subset). Bearer service/user tokens map to a subject and roles (OIDC arrives in
 P7.2: the same role checks then read the token's claims). Every POST needs an `Idempotency-Key`; a repeat returns the
 first answer. Responses carry ids, hashes and verdicts; obligation spans are returned only to roles allowed to see the
-circular's text, and every read is limited by the artefact's label (RESTRICTED is never served here).
+circular's text. For authenticated HUMAN roles the impact report is served even when RESTRICTED (reviewers need it to
+decide) but its masked sample alerts are withheld; nothing derived from RESTRICTED data is served to models or external
+agents (the edge refuses it). An unknown label counts as RESTRICTED.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -22,6 +25,10 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 from .auth import Principal, StaticTokens  # noqa: E402  (Principal re-exported for callers)
+
+
+def _digest(body) -> str:
+    return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _err(status: int, code: str, msg: str) -> JSONResponse:
@@ -41,7 +48,15 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
             raise ValueError("an authenticator (OIDC) or static users are required")
         authenticate = StaticTokens(users)
     app = FastAPI(title="Regulatory Rule Engine API", version="0.1.0")
-    seen: dict[tuple[str, str], tuple[int, dict]] = {}
+
+    @app.middleware("http")
+    async def _body_cap(request, call_next):   # P9.2 review M4: refuse oversized bodies before they are read
+        n = request.headers.get("content-length", "0")
+        if not n.isdigit() or int(n) > (MAX_UPLOAD * 4 // 3 + 4096):
+            err = {"error": {"code": "too_large", "message": "request too large"}}
+            return JSONResponse(status_code=413, content=err)
+        return await call_next(request)
+    seen: dict[tuple[str, str], tuple[str, int, dict]] = {}   # bounded below
     upload_root = Path(upload_root)
 
     def who(authorization: str | None) -> Principal | None:
@@ -63,24 +78,28 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
                 return _err(code, cls.__name__, str(e)[:300])
         raise e
 
-    def idempotent(p: Principal, key: str | None, fn):
+    def idempotent(p: Principal, key: str | None, fn, fingerprint: str = ""):
         if not key or not _ID.match(key):
             return _err(400, "idempotency_key_required", "POST needs an Idempotency-Key header (1-64 safe chars)")
         if (p.subject, key) in seen:
-            code, body = seen[(p.subject, key)]
+            fp, code, body = seen[(p.subject, key)]
+            if fp != fingerprint:   # same key, other endpoint or body: never answer with another request's result
+                return _err(422, "idempotency_key_reused", "this Idempotency-Key was used for a different request")
             return JSONResponse(status_code=code, content=body)
         try:
             code, body = fn()
         except Exception as e:  # noqa: BLE001 - mapped to the error taxonomy, else re-raised
             return mapped(e)
-        seen[(p.subject, key)] = (code, body)
+        if len(seen) >= 10_000:   # simple bound: drop the oldest entry (in memory; persist it before scaling out)
+            seen.pop(next(iter(seen)))
+        seen[(p.subject, key)] = (fingerprint, code, body)
         return JSONResponse(status_code=code, content=body)
 
     def readable(artifact: str) -> bool:
         try:
             return registry.label_of(artifact) < Label.RESTRICTED
         except errors.NotFound:
-            return True
+            return False   # unknown label: fail closed (P9.2 review L1)
 
     @app.post("/circulars")
     async def submit(request: Request, authorization: str | None = Header(default=None),
@@ -105,7 +124,7 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
             (upload_root / name).write_bytes(data)
             port.start(case_id, cid, p.subject, name)
             return 202, {"case_id": case_id, "status": port.status(case_id)["stage"]}
-        return idempotent(p, idempotency_key, run)
+        return idempotent(p, idempotency_key, run, "submit:" + _digest(body))
 
     @app.get("/cases")
     async def cases(authorization: str | None = Header(default=None)):
@@ -157,7 +176,7 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
                                     case_id=case_id, action=f"stage.rollout_{action}_requested",
                                     object_ref=f"case:{case_id}", detail={"action": action}))
             return 200, out
-        return idempotent(p, idempotency_key, run)
+        return idempotent(p, idempotency_key, run, f"rollout:{case_id}:{action}")
 
     @app.get("/cases/{case_id}")
     async def case(case_id: str, authorization: str | None = Header(default=None)):
@@ -222,8 +241,11 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
             ref = RuleRef(**st["rule"]) if st.get("rule") else None
             if ref is None or (ref.rule_id, ref.version) != (rule_id, version):
                 raise errors.NotFound("no such rule version awaiting a decision in this case")
-            d = Decision(approver=p.subject, decision=body.get("decision"), rule_hash=str(body.get("rule_hash")),
-                         comment=str(body.get("comment", ""))[:2000])
+            try:
+                d = Decision(approver=p.subject, decision=body.get("decision"), rule_hash=str(body.get("rule_hash")),
+                             comment=str(body.get("comment", ""))[:2000])
+            except ValueError:
+                raise errors.SchemaFailure("decision must be approve, reject or changes; rule_hash a sha256") from None
             if gates is not None:   # the same Rego policy that CI tests decides here (P7.1); fails closed
                 from services.contracts.registry_support import identity
                 case = registry.get_case(case_id)
@@ -232,14 +254,15 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
                     {"id": identity(p.subject), "roles": sorted(p.roles)}, d.decision)
                 if not ok:
                     raise errors.PolicyViolation("; ".join(why) or "policy denied")
-            port.decide(case_id, p.subject, d.decision, d.rule_hash, d.comment)   # maker-checker + hash binding
+            port.check_decide(case_id, p.subject, d.rule_hash) if hasattr(port, "check_decide") else None
             approval_id = registry.record_approval(case_id, ref, d)              # author can never approve
+            port.decide(case_id, p.subject, d.decision, d.rule_hash, d.comment)   # maker-checker + hash binding
             out = {"case_id": case_id, "approval_id": approval_id, "decision": d.decision}
             if d.decision == "approve" and approvals is not None:
                 tok = approvals.issue(case_id, ref, d, p)
                 out["approval_ref"] = tok
             return 200, out
-        return idempotent(p, idempotency_key, run)
+        return idempotent(p, idempotency_key, run, f"decide:{rule_id}:{version}:" + _digest(body))
 
     @app.get("/audit")
     async def audit_trail(authorization: str | None = Header(default=None), case_id: str | None = None):

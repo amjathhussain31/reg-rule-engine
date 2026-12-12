@@ -101,7 +101,8 @@ class RuleAuthor:
             errs += [f"lint {x.code}: {x.message}"[:300] for x in rep.lint if x.severity == "error"]
             return rule, errs
 
-        res = bounded_repair(self.client, "rule_authoring", [f"obligation:{ob.id}"], msgs, check, self.max_repairs)
+        artifacts = [f"obligation:{ob.id}"] + ([mapping.id] if mapping else [])   # the mapping text is quoted too
+        res = bounded_repair(self.client, "rule_authoring", artifacts, msgs, check, self.max_repairs)
         if "unsupported" in out:
             return AuthorResult(None, None, len(res.attempts), unsupported=out["unsupported"])
         if res.leftover_errors or res.value is None:

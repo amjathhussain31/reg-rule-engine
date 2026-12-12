@@ -34,6 +34,7 @@ _TAG = re.compile(r"<\s*/?\s*document", re.I)   # any spelling of the open or cl
 
 def delimit(doc_id: str, text: str) -> str:
     safe = _TAG.sub(lambda m: m.group(0).replace("<", "\u2039", 1), text)
+    doc_id = re.sub(r"[^A-Za-z0-9._:/() -]", "_", str(doc_id))[:120]   # ids are data too: no quotes or angle brackets
     return f'<document id="{doc_id}">\n{safe}\n</document>'
 
 

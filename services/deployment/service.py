@@ -53,3 +53,43 @@ class DeploymentService:
         self._audit(case_id, "deploy.activated", deployment_id, engine=engine, mode=mode)
         return {"deployment_id": deployment_id, "engine": engine, "mode": mode, "rule_hash": r.rule_hash,
                 "artifact_id": receipt.artifact_id}
+
+    def activate(self, receipt, mode: str, percent: int, approval_ref: str) -> None:
+        """Stage activation (shadow, canary, live) needs a signed token for THIS rule hash and engine whose
+        `max_stage` covers the mode (P9.2 review B2). Not consumed: one approval governs the staged rollout, but the
+        token is re-verified (signature, hash, engine, expiry) on every call and every call is audited."""
+        adapter = self.adapters.get(receipt.engine)
+        if adapter is None:
+            raise errors.NotFound(f"no adapter for engine {receipt.engine!r}")
+        if mode not in STAGES:
+            raise errors.SchemaFailure(f"unknown mode {mode!r}")
+        obj = f"deployment:{receipt.artifact_id}"
+        try:
+            claims = self.verifier.verify(self.vault.redeem(approval_ref), receipt.rule_hash, receipt.engine,
+                                          self.clock(), consume=False)
+            if STAGES.index(mode) > STAGES.index(claims.max_stage):
+                raise errors.PolicyViolation(f"approval allows up to {claims.max_stage}, not {mode}")
+        except (errors.PolicyViolation, errors.NotFound):
+            self._audit(None, "auth.denied", obj, engine=receipt.engine, mode=mode)
+            raise
+        adapter.activate(receipt, mode, "all" if mode != "canary" else f"pct:{percent}")
+        self._audit(claims.case_id, "deploy.activated", obj, engine=receipt.engine, mode=mode, percent=percent)
+
+    def deactivate(self, receipt, approval_ref: str) -> bool:
+        """Rollback (invariant 6) is also a deployment-zone action: it needs a validly signed token for this rule hash
+        (any stage; not consumed) so only a process holding an approval reference can switch a control off. Returns
+        True only when the artefact is verifiably gone from the rule's whole pointer history."""
+        adapter = self.adapters.get(receipt.engine)
+        if adapter is None:
+            raise errors.NotFound(f"no adapter for engine {receipt.engine!r}")
+        obj = f"deployment:{receipt.artifact_id}"
+        try:
+            claims = self.verifier.verify(self.vault.redeem(approval_ref), receipt.rule_hash, receipt.engine,
+                                          self.clock(), consume=False)
+        except (errors.PolicyViolation, errors.NotFound):
+            self._audit(None, "auth.denied", obj, engine=receipt.engine, mode="rollback")
+            raise
+        adapter.deactivate(receipt)
+        gone = not (adapter.holds(receipt) if hasattr(adapter, "holds") else False)
+        self._audit(claims.case_id, "deploy.rolled_back", obj, engine=receipt.engine, verified=gone)
+        return gone

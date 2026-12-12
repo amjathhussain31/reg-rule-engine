@@ -38,34 +38,32 @@ def build_worker(client, executor):  # pragma: no cover - needs Temporal
     return Worker(client, task_queue=TQ_DEPLOY, activities=ACTIVITIES, activity_executor=executor)
 
 
-_ADAPTERS: dict = {}
-
-
-def configure_adapters(adapters: dict) -> None:
-    _ADAPTERS.clear()
-    _ADAPTERS.update(adapters)
-
-
 def _receipt(d: dict):
     from services.contracts.models import Receipt
     return Receipt.model_validate(d)
 
 
 @activity.defn(name="activate_rule")
-def activate_rule(receipt: dict, mode: str, percent: int) -> None:
-    r = _receipt(receipt)
-    _ADAPTERS[r.engine].activate(r, mode, "all" if mode != "canary" else f"pct:{percent}")
+def activate_rule(receipt: dict, mode: str, percent: int, approval_ref: str = "") -> None:
+    if _SERVICE is None:
+        raise ApplicationError("deployment worker not configured", type="NotConfigured", non_retryable=True)
+    try:
+        _SERVICE.activate(_receipt(receipt), mode, percent, approval_ref)
+    except (errors.PolicyViolation, errors.ApprovalInvalid, errors.NotFound, errors.SchemaFailure) as e:
+        raise ApplicationError(f"{type(e).__name__}: {str(e)[:300]}", type=type(e).__name__,
+                               non_retryable=True) from None
 
 
 @activity.defn(name="deactivate_rule")
-def deactivate_rule(receipt: dict) -> bool:
-    """Rollback primitive; returns True only when verified: the artefact is no longer the active one."""
-    r = _receipt(receipt)
-    ad = _ADAPTERS[r.engine]
-    ad.deactivate(r)
-    rule_id = r.artifact_id.split("@", 1)[0]
-    cur = ad.current(rule_id) if hasattr(ad, "current") else None
-    return cur is None or cur[0] != r.rule_hash
+def deactivate_rule(receipt: dict, approval_ref: str = "") -> bool:
+    """Rollback primitive; True only when verified: no pointer of the artefact is left in the rule's history."""
+    if _SERVICE is None:
+        raise ApplicationError("deployment worker not configured", type="NotConfigured", non_retryable=True)
+    try:
+        return _SERVICE.deactivate(_receipt(receipt), approval_ref)
+    except (errors.PolicyViolation, errors.ApprovalInvalid, errors.NotFound, errors.SchemaFailure) as e:
+        raise ApplicationError(f"{type(e).__name__}: {str(e)[:300]}", type=type(e).__name__,
+                               non_retryable=True) from None
 
 
 ACTIVITIES += [activate_rule, deactivate_rule]

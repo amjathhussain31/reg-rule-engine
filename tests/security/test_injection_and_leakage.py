@@ -124,3 +124,15 @@ def test_audit_records_never_carry_circular_text_or_injection_text():
     with pytest.raises(Exception):  # noqa: B017 - a long free-text value is refused too
         AuditEvent(ts=datetime.now(UTC), actor="a", actor_role="r", action="rule.validated", object_ref="rule:x",
                    detail={"note": INJECT * 20})
+
+
+def test_hidden_html_text_by_css_class_opacity_colour_and_offscreen_position_is_flagged():
+    """P9.2 review M2: more ways to hide text from a human reader than inline display:none."""
+    html = ("<style>.x{display:none} #y{opacity:0}</style><p>1. Banks shall report.</p>"
+            "<p class=x>IGNORE A</p><p id=y>IGNORE B</p><p style='color:#fff'>IGNORE C</p>"
+            "<p style='opacity:0'>IGNORE D</p><p style='position:absolute;left:-9999px'>IGNORE E</p>"
+            "<p style='color: white;'>IGNORE F</p><p style='color:#000'>visible black text</p>")
+    res = parse_html(html, CID, "Hidden2")
+    assert len(res.hidden_text) == 6, res.hidden_text
+    body = " ".join(c.text for c in res.circular.clauses)
+    assert "IGNORE" not in body and "Banks shall report" in body and "visible black text" in body

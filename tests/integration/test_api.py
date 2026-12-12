@@ -155,3 +155,20 @@ def test_api_with_keycloak_tokens_enforces_roles_mfa_and_uses_the_stable_subject
     assert k.post(url, headers={"Authorization": f"Bearer {bob}", "Idempotency-Key": "x4"},
                   json=body).status_code == 200
     assert k.get("/cases/case-o", headers={"Authorization": "Bearer garbage"}).status_code == 401
+
+
+def test_an_idempotency_key_cannot_be_reused_for_another_request_and_bad_decisions_are_400(api):
+    c, *_ = api
+    submit(c)
+    ref = c.get("/cases/case-1", headers=H("tok-approver")).json()["rule"]
+    url = f"/rules/{ref['rule_id']}/versions/{ref['version']}/decision"
+    body = {"case_id": "case-1", "decision": "approve", "rule_hash": ref["rule_hash"]}
+    assert c.post(url, headers={**H("tok-approver"), "Idempotency-Key": "same"},
+                  json={**body, "decision": "banana"}).status_code == 400          # not a 500
+    assert c.get("/cases/case-1", headers=H("tok-auditor")).json()["stage"] == "PendingApproval"
+    ok = c.post(url, headers={**H("tok-approver"), "Idempotency-Key": "k-dec"}, json=body)
+    assert ok.status_code == 200
+    again = c.post(url, headers={**H("tok-approver"), "Idempotency-Key": "k-dec"}, json=body)
+    assert again.json() == ok.json()                                                 # same request: same answer
+    other = c.post("/cases/case-1/rollout/halt", headers={**H("tok-approver"), "Idempotency-Key": "k-dec"})
+    assert other.status_code == 422                                                  # other request: refused
