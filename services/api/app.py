@@ -40,10 +40,12 @@ _STATUS = {errors.NotFound: 404, errors.Conflict: 409, errors.PolicyViolation: 4
 
 def create_app(*, port, registry, audit, upload_root: Path, gates,
                users: dict[str, tuple[str, list[str]]] | None = None,
-               authenticate=None, approvals=None, rollouts=None,
+               authenticate=None, approvals=None, rollouts=None, rollout_plan=None,
                console_dir: Path | None = None) -> FastAPI:
     """`authenticate`: bearer -> Principal | None (P7.2: `OidcAuthenticator` for Keycloak); `users` is the static
     shortcut for tests (sha256(token) -> (subject, roles)). `approvals`: P6.4 approval service.
+    `rollouts`: a control with status/signal and, for a real rollout, start (Temporal or in-process). `rollout_plan`
+    is SERVER configuration (stages, dwell times): a caller can never shorten the monitoring window.
     `gates` is REQUIRED (P9.2 S5): the Rego maker-checker decides every decision, and when OPA cannot be reached the
     decision is refused (fail closed), never waved through."""
     if gates is None or not hasattr(gates, "maker_checker"):
@@ -62,6 +64,19 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
             return JSONResponse(status_code=413, content=err)
         return await call_next(request)
     seen: dict[tuple[str, str], tuple[str, int, dict]] = {}   # bounded below
+    grants: dict[str, dict] = {}   # case id -> approval REFERENCES (token:<uuid>) kept server-side; bounded
+
+    def _remember(case_id: str, **kw) -> None:
+        if case_id not in grants and len(grants) >= 1000:
+            grants.pop(next(iter(grants)))
+        grants.setdefault(case_id, {}).update(kw)
+
+    def _audit(p: Principal, case_id: str, action: str, obj: str, **detail) -> None:
+        from datetime import UTC, datetime
+
+        from services.contracts.models import AuditEvent
+        audit.append(AuditEvent(ts=datetime.now(UTC), actor=p.subject, actor_role=sorted(p.roles)[0], case_id=case_id,
+                                action=action, object_ref=obj, detail=detail))
     upload_root = Path(upload_root)
 
     def who(authorization: str | None) -> Principal | None:
@@ -265,8 +280,96 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
             if d.decision == "approve" and approvals is not None:
                 tok = approvals.issue(case_id, ref, d, p)
                 out["approval_ref"] = tok
+                _remember(case_id, publish={"approval_id": approval_id, "ref": tok, "rule_hash": d.rule_hash})
             return 200, out
         return idempotent(p, idempotency_key, run, f"decide:{rule_id}:{version}:" + _digest(body))
+
+    @app.post("/rules/{rule_id}/versions/{version}/stage-approval")
+    async def stage_approval(rule_id: str, version: int, request: Request,
+                             authorization: str | None = Header(default=None),
+                             idempotency_key: str | None = Header(default=None)):
+        """Canary or live authority (P9.2 B2): a second look. The token is issued only after as many DISTINCT approvers
+        as the OPA risk tier requires (2 for a high-risk rule); maker-checker applies again. The token reference stays
+        on the server and is used by the rollout; the caller gets an acknowledgement and the reference only."""
+        p = who(authorization)
+        if (g := guard(p, "approver")) is not None:
+            return g
+        body = await request.json()
+
+        def run():
+            if approvals is None:
+                raise errors.NotFound("stage approvals are not configured")
+            case_id, stage = str(body.get("case_id", "")), body.get("stage")
+            if stage not in ("canary", "live"):
+                raise errors.SchemaFailure("stage must be canary or live")
+            st = port.status(case_id)
+            ref = RuleRef(**st["rule"]) if st.get("rule") else None
+            if ref is None or (ref.rule_id, ref.version) != (rule_id, version):
+                raise errors.NotFound("no such rule version in this case")
+            if st["stage"] != "Approved":
+                raise errors.Conflict(f"the case must be approved first (stage={st['stage']})")
+            try:
+                d = Decision(approver=p.subject, decision="approve", rule_hash=str(body.get("rule_hash")),
+                             comment=str(body.get("comment", ""))[:2000])
+            except ValueError:
+                raise errors.SchemaFailure("rule_hash must be a sha256") from None
+            if d.rule_hash != ref.rule_hash:
+                raise errors.Conflict("decision references a different rule hash than the one approved")
+            from services.contracts.registry_support import identity
+            case = registry.get_case(case_id)
+            ok, why = gates.maker_checker(
+                {"requested_by": identity(case.requested_by), "author": identity(case.author)},
+                {"id": identity(p.subject), "roles": sorted(p.roles)}, "approve")
+            if not ok:
+                raise errors.PolicyViolation("; ".join(why) or "policy denied")
+            flags = body.get("acknowledged_flags") or []
+            if not isinstance(flags, list):
+                raise errors.SchemaFailure("acknowledged_flags must be a list")
+            if flags:
+                approvals.acknowledge(case_id, ref, p, [str(f) for f in flags])
+            from services.rollout.activities import gate_document
+            doc = gate_document(registry, approvals.approvers_of, approvals.acknowledged_of, ref.rule_hash,
+                                "canary-1" if stage == "canary" else "live", ["shadow", "canary-1"], st["pack_id"])
+            need = gates.prod_gate(doc).required_approvals          # fails closed to 2 when OPA cannot answer
+            approval_id = registry.record_approval(case_id, ref, d)
+            tok = approvals.issue_stage(case_id, ref, d, p, stage, need)
+            _remember(case_id, **{stage: tok})
+            _audit(p, case_id, "approval.decided", f"approval:{approval_id}", stage=stage, required=need)
+            return 200, {"case_id": case_id, "stage": stage, "approval_id": approval_id, "approval_ref": tok,
+                         "required_approvals": need}
+        return idempotent(p, idempotency_key, run, f"stage:{rule_id}:{version}:" + _digest(body))
+
+    @app.post("/cases/{case_id}/rollout")
+    async def rollout_start(case_id: str, authorization: str | None = Header(default=None),
+                            idempotency_key: str | None = Header(default=None)):
+        """Publish to shadow and start the staged rollout (shadow, canary stages, live) with the approvals recorded for
+        this case. The deployment zone verifies every token again; this endpoint only hands over references."""
+        p = who(authorization)
+        if (g := guard(p, "approver")) is not None:
+            return g
+
+        def run():
+            if rollouts is None or not hasattr(rollouts, "start"):
+                raise errors.NotFound("rollout start is not configured")
+            st = port.status(case_id)
+            g_ = grants.get(case_id, {})
+            missing = [k for k in ("publish", "canary", "live") if k not in g_]
+            if st["stage"] != "Approved" or not st.get("rule") or missing:
+                raise errors.Conflict("rollout needs an approved case and approvals for publish, canary and live"
+                                      + (f" (missing: {', '.join(missing)})" if missing else ""))
+            ref = RuleRef(**st["rule"])
+            if g_["publish"]["rule_hash"] != ref.rule_hash:
+                raise errors.Conflict("approvals are for another rule hash")
+            rep = registry.get_impact_report(st["impact_id"])
+            spec = {"case_id": case_id, "rule": ref.model_dump(), "engine": "sandbox", "pack_id": st["pack_id"],
+                    "approval_id": g_["publish"]["approval_id"], "publish_ref": g_["publish"]["ref"],
+                    "stage_tokens": {"shadow": g_["canary"], "canary": g_["canary"], "live": g_["live"]},
+                    "expected_rate": str(rep.fire_rate),
+                    "plan": rollout_plan.model_dump(mode="json") if rollout_plan else None}
+            rollouts.start(case_id, spec)
+            _audit(p, case_id, "stage.rollout_started", f"case:{case_id}", engine="sandbox")
+            return 202, {"case_id": case_id, "state": "starting"}
+        return idempotent(p, idempotency_key, run, f"rollout-start:{case_id}")
 
     @app.get("/audit")
     async def audit_trail(authorization: str | None = Header(default=None), case_id: str | None = None):

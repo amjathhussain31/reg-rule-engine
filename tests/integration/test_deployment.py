@@ -108,11 +108,12 @@ def test_deploy_without_a_token_or_with_a_foreign_rule_is_rejected(world):
 def test_invariant_1_no_agent_gateway_or_workflow_code_imports_deployment_or_signing():
     import re
     bad = []
-    for d in ("agents", "gateway", "workflow", "evaluation", "ingestion", "retrieval"):
-        for p in (ROOT / "services" / d).rglob("*.py"):
-            t = p.read_text()
-            if re.search(r"services\.deployment|services\.approval|Ed25519PrivateKey", t):
-                bad.append(str(p.relative_to(ROOT)))
+    scanned = [p for d in ("agents", "gateway", "workflow", "evaluation", "ingestion", "retrieval", "api")
+               for p in (ROOT / "services" / d).rglob("*.py")]
+    scanned += [ROOT / "services/rollout" / f for f in ("activities.py", "workflow.py", "core.py", "monitor.py")]
+    for p in scanned:
+        if re.search(r"services\.deployment|services\.approval|Ed25519PrivateKey", p.read_text()):
+            bad.append(str(p.relative_to(ROOT)))
     assert bad == []
 
 

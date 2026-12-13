@@ -1,4 +1,4 @@
-.PHONY: up down app test test-fast fuzz lint schemas check-schemas compose-lint opa-test lock install demo
+.PHONY: up down app test test-fast fuzz lint schemas check-schemas compose-lint opa-test lock install demo demo-inline
 PY ?= python3
 
 install:       ## install from the hash-pinned lock (use a Python 3.12 virtualenv)
@@ -6,6 +6,10 @@ install:       ## install from the hash-pinned lock (use a Python 3.12 virtualen
 lock:          ## regenerate requirements*.lock after changing pyproject.toml dependencies (needs pip-tools)
 	pip-compile --generate-hashes --quiet --strip-extras -o requirements.lock pyproject.toml
 	pip-compile --generate-hashes --quiet --strip-extras --extra dev -o requirements-dev.lock pyproject.toml
+demo:          ## one-command demo on the Docker stack (needs Docker; see docs/RUN_LOCAL.md)
+	PYTHONPATH=. $(PY) tools/demo_local.py --backend temporal
+demo-inline:   ## the same demo without Docker or Temporal (in-process)
+	PYTHONPATH=. $(PY) tools/demo_local.py --backend inline
 up:            ## start the infrastructure stack
 	docker compose up -d
 down:

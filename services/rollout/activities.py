@@ -73,14 +73,16 @@ def _ctx() -> RolloutContext:
     return _CTX
 
 
-def gate_document(ctx: RolloutContext, rule_hash: str, stage: str, completed: list[str], pack_id: str) -> dict:
-    """The OPA input for `prod_gates` and `risk_tiers`, built from registry facts, never from the caller's claims."""
-    pack = ctx.registry.get_approval_pack(pack_id)
+def gate_document(registry, approvers_of, acknowledged_of, rule_hash: str, stage: str, completed: list[str],
+                  pack_id: str) -> dict:
+    """The OPA input for `prod_gates` and `risk_tiers`, built from registry facts, never from the caller's claims.
+    Shared by the `evaluate_gates` activity and the API's stage approval (how many distinct approvers a stage needs)."""
+    pack = registry.get_approval_pack(pack_id)
     if pack.rule.rule_hash != rule_hash:
         raise errors.PolicyViolation("approval pack is for another rule hash")
     flags: list[str] = []
     for impact_id in pack.lineage.impacts:
-        rep = ctx.registry.get_impact_report(impact_id)
+        rep = registry.get_impact_report(impact_id)
         if rep.rule_hash == rule_hash:
             flags += rep.guardrail_flags
     summary = pack.impact_summary or {}
@@ -89,12 +91,13 @@ def gate_document(ctx: RolloutContext, rule_hash: str, stage: str, completed: li
         "rule": {"shadow_completed": "shadow" in completed,
                  "canary_completed": any(s.startswith("canary-") for s in completed)},
         "guardrail_flags": sorted(set(flags)),
-        "acknowledged_flags": sorted(ctx.acknowledged_of(rule_hash)),
-        "approvers": sorted(ctx.approvers_of(rule_hash)),
+        "acknowledged_flags": sorted(acknowledged_of(rule_hash)),
+        "approvers": sorted(approvers_of(rule_hash)),
         "risk_inputs": {"critic_high": sum(1 for f in pack.critic_findings
                                           if f.lower().startswith(("high", "critical"))),
                         "new_rule": bool(summary.get("new_rule", True)),
-                        "critical": bool(summary.get("critical", False))},
+                        # unknown criticality counts as critical (fail closed)
+                        "critical": bool(summary.get("critical", True))},
     }
 
 
@@ -102,7 +105,8 @@ def gate_document(ctx: RolloutContext, rule_hash: str, stage: str, completed: li
 def evaluate_gates(case_id: str, rule_hash: str, stage: str, history: list[str], pack_id: str) -> dict:
     ctx = _ctx()
     try:
-        doc = gate_document(ctx, rule_hash, stage, completed_since_last_resume(history), pack_id)
+        doc = gate_document(ctx.registry, ctx.approvers_of, ctx.acknowledged_of, rule_hash, stage,
+                            completed_since_last_resume(history), pack_id)
         res = ctx.gates.prod_gate(doc)          # fails closed: an OPA error is a denial with a reason
     except (errors.ContractError, ValueError) as e:
         raise ApplicationError(f"{type(e).__name__}: {str(e)[:300]}", type=type(e).__name__,
@@ -122,6 +126,8 @@ def monitor_check(case_id: str, rule_hash: str, stage: str, expected_rate: str) 
     ctx = _ctx()
     try:
         obs = ctx.observe(rule_hash, stage)
+        if obs.records <= 0:      # nothing seen is not a green light
+            return {"healthy": False, "breaches": ["no traffic observed"], "metrics": {"records": 0}}
         return monitor_rules.check(alerts=obs.alerts, records=obs.records, expected_rate=Decimal(expected_rate),
                                    tolerance=ctx.tolerance, adapter_ok=obs.adapter_ok)
     except Exception as e:  # noqa: BLE001 - fail closed: unknown = unhealthy, never an exception that retries green

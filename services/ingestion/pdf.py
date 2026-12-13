@@ -16,6 +16,11 @@ import os
 import subprocess
 import sys
 
+try:    # imported here, not in the fork hook: an import between fork and exec can deadlock with other threads
+    import resource
+except ImportError:  # pragma: no cover - Windows
+    resource = None
+
 import pdfplumber
 
 from .parse import MAX_BYTES, ParseError, ParseResult, parse_text
@@ -90,6 +95,43 @@ def _pdf_to_text(data: bytes) -> tuple[str, list[str], list[str]]:
     return "\f".join(pages), marks, hidden
 
 
+MAX_OUT = 20_000_000
+
+
+def _communicate_capped(proc, data: bytes, timeout: float, cap: int):
+    """Feed stdin, read at most `cap` bytes of stdout, kill the child on timeout or overflow."""
+    import threading
+    import time
+    deadline = time.monotonic() + timeout
+    def feed():
+        try:
+            proc.stdin.write(data)
+            proc.stdin.close()
+        except OSError:   # the child died early (limit hit): its exit code tells the story
+            pass
+    threading.Thread(target=feed, daemon=True).start()
+    chunks, total = [], 0
+    try:
+        while True:
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(proc.args, timeout)
+            chunk = proc.stdout.read1(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > cap:
+                proc.kill()
+                proc.wait()
+                return None, None
+            chunks.append(chunk)
+        proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    return b"".join(chunks), None
+
+
 def pdf_to_text(data: bytes, *, timeout_s: float | None = None,
                 mem_mb: int | None = None) -> tuple[str, list[str], list[str]]:
     """Parse in a child process with a wall-clock limit, a CPU limit and an address-space limit (P9.2 review M5): a
@@ -105,24 +147,27 @@ def pdf_to_text(data: bytes, *, timeout_s: float | None = None,
 
     def limits():  # pragma: no cover - runs in the child between fork and exec
         try:
-            import resource
             resource.setrlimit(resource.RLIMIT_AS, (mem * 2**20, mem * 2**20))
             cpu = int(timeout) + 1
             resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
         except (ImportError, ValueError, OSError):
             pass
     try:
-        done = subprocess.run([sys.executable, "-I", "-m", "services.ingestion.pdf_worker"], input=data,
-                              capture_output=True, timeout=timeout, env={"PYTHONHASHSEED": "0"},
-                              preexec_fn=limits if os.name == "posix" else None)  # noqa: PLW1509
-    except subprocess.TimeoutExpired:
-        raise ParseError("PDF parsing exceeded the time limit") from None
+        proc = subprocess.Popen([sys.executable, "-I", "-m", "services.ingestion.pdf_worker"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                env={"PYTHONHASHSEED": "0"},
+                                preexec_fn=limits if resource is not None and os.name == "posix" else None)  # noqa: PLW1509
     except OSError as e:
         raise ParseError(f"PDF parser could not start ({type(e).__name__})") from None
-    if done.returncode != 0 or len(done.stdout) > 50_000_000:
+    try:
+        # stdout is read with a hard byte cap, so a decompression bomb cannot fill the parent's memory
+        stdout, _ = _communicate_capped(proc, data, timeout, MAX_OUT)
+    except subprocess.TimeoutExpired:
+        raise ParseError("PDF parsing exceeded the time limit") from None
+    if proc.returncode != 0 or stdout is None:
         raise ParseError("PDF parsing failed or exceeded its resource limits")
     try:
-        out = json.loads(done.stdout)
+        out = json.loads(stdout)
     except ValueError:
         raise ParseError("PDF parser returned an unreadable answer") from None
     if not out.get("ok"):

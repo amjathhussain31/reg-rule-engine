@@ -172,8 +172,8 @@ class SandboxAdapter:
         if a is None:
             raise errors.NotFound("artefact not published")
         hist = self.engine.active.setdefault(a.rule_id, [])
-        if hist and hist[-1].rule_hash == a.rule_hash and hist[-1].mode == mode:
-            return  # idempotent
+        if hist and (hist[-1].rule_hash, hist[-1].mode, hist[-1].scope) == (a.rule_hash, mode, scope):
+            return  # idempotent only for the SAME mode AND scope: a canary moving from 1% to 10% is a change
         hist.append(_Pointer(a.rule_hash, mode, scope))
 
     def deactivate(self, receipt: Receipt) -> None:

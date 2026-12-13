@@ -42,10 +42,17 @@ class OpaGates:
         req = urllib.request.Request(f"{self.url}/v1/data/{query[5:].replace('.', '/')}",
                                      data=json.dumps({"input": input_doc}).encode(), method="POST",
                                      headers={"Content-Type": "application/json"})
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)   # no proxy, no redirect
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:      # noqa: S310 - operator-set http(s) URL
-                return json.loads(r.read(1_000_000)).get("result")
-        except (urllib.error.URLError, OSError, ValueError) as e:
+            with opener.open(req, timeout=self.timeout) as r:
+                res = json.loads(r.read(1_000_000))
+            if not isinstance(res, dict):
+                raise ValueError("not an object")
+            return res.get("result")
+        except Exception as e:  # noqa: BLE001 - anything wrong with the answer is a denial, never a 500 or an allow
             raise OpaUnavailable(f"opa server unreachable ({type(e).__name__})") from None
 
     def reachable(self) -> bool:

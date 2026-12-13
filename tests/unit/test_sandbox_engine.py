@@ -89,3 +89,15 @@ def test_unsupported_is_reported_not_approximated():
     rep = conformance.run(NoAggregates(), lambda a, r: evaluate_rule(validate_rule(_body(a)), r), n_rules=20,
                           extra_rules=[make_rule()])
     assert rep.unsupported >= 1 and not rep.mismatches
+
+
+def test_a_canary_can_grow_and_repeating_the_same_step_is_idempotent():
+    """Found by the local demo: activating canary at 10% after 1% used to be ignored (same mode, other scope)."""
+    from tests.unit.test_rollout import Rig
+    r = Rig()
+    for scope in ("pct:1", "pct:10", "pct:10", "pct:50"):
+        r.ad.activate(r.r2, "canary", scope)
+    hist = r.ad.engine.active["R-1"]
+    assert [p.scope for p in hist if p.rule_hash == r.v2] == ["pct:1", "pct:10", "pct:50"]
+    r.ad.deactivate(r.r2)
+    assert r.ad.current("R-1") == (r.v1, "live")

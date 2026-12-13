@@ -57,8 +57,8 @@ class Rig:
                        "live": self.svc.issue_stage("c", ref, dec, who, "live", 1)}
         self.deploy = DeploymentService(self.reg, self.audit, self.vault, TokenVerifier(key.public_key()),
                                         {"sandbox": self.ad}, clock=lambda: NOW)
-        pack = SimpleNamespace(rule=ref, lineage=SimpleNamespace(impacts=["impact:1"]), impact_summary={},
-                               critic_findings=[])
+        pack = SimpleNamespace(rule=ref, lineage=SimpleNamespace(impacts=["impact:1"]),
+                               impact_summary={"critical": False}, critic_findings=[])
         rep = SimpleNamespace(rule_hash=self.hash, guardrail_flags=[])
         registry = SimpleNamespace(get_approval_pack=lambda _i: pack, get_impact_report=lambda _i: rep)
         self.ctx = act.RolloutContext(registry=registry, audit=self.audit, gates=OpaGates(opa_bin=OPA),

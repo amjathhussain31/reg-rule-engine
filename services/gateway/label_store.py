@@ -23,12 +23,11 @@ class RegistryLabelStore:
         self._registry = registry
 
     def get(self, artifact_id: str) -> Label | None:
-        if _PROFILE.match(artifact_id):
-            return Label.INTERNAL   # a bank profile is bank configuration: always INTERNAL, never stored (P9.2)
         try:
             return self._registry.label_of(artifact_id)
         except errors.NotFound:
-            return None
+            # a bank profile is bank configuration: INTERNAL, never stored (P9.2); a stored label always wins
+            return Label.INTERNAL if _PROFILE.match(artifact_id) else None
         except errors.SchemaFailure:
             return None  # an id the registry refuses to store has no label either
         except Exception as exc:  # noqa: BLE001 - any other failure means "cannot tell": deny

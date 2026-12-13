@@ -107,15 +107,11 @@ class TemporalPort:
 
     @classmethod
     def connect(cls, address: str, namespace: str = "default", **kw) -> TemporalPort:  # pragma: no cover - needs server
-        import asyncio
-
+        """The client is created ON the port's own event loop (a Temporal client belongs to the loop it was made in)."""
         from temporalio.client import Client
-        loop = asyncio.new_event_loop()
-        try:
-            client = loop.run_until_complete(Client.connect(address, namespace=namespace))
-        finally:
-            loop.close()
-        return cls(client, **kw)
+        port = cls(None, **kw)
+        port.client = port._run(Client.connect(address, namespace=namespace))
+        return port
 
     def close(self) -> None:
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -123,10 +119,13 @@ class TemporalPort:
 
     def _run(self, coro):
         import asyncio
+        fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
         try:
-            return asyncio.run_coroutine_threadsafe(coro, self._loop).result(self.timeout)
+            return fut.result(self.timeout)
         except TimeoutError:
-            raise errors.Conflict("workflow service did not answer in time") from None
+            fut.cancel()
+            raise errors.Conflict("workflow service did not answer in time; the outcome is unknown, check the case "
+                                  "status before retrying") from None
 
     @staticmethod
     def _wid(case_id: str) -> str:

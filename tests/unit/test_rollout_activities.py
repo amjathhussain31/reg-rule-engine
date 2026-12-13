@@ -17,9 +17,10 @@ OPA = os.environ.get("OPA_BIN") or shutil.which("opa")
 H = "sha256:" + "a" * 64
 
 
-def ctx(flags=(), approvers=("a",), acked=(), observe=None, gates=None, critic=()):
+def ctx(flags=(), approvers=("a",), acked=(), observe=None, gates=None, critic=(), summary=None):
     pack = SimpleNamespace(rule=SimpleNamespace(rule_hash=H), lineage=SimpleNamespace(impacts=["impact:1"]),
-                           impact_summary={"new_rule": True}, critic_findings=list(critic))
+                           impact_summary=({"new_rule": True, "critical": False} if summary is None else summary),
+                           critic_findings=list(critic))
     rep = SimpleNamespace(rule_hash=H, guardrail_flags=list(flags))
     reg = SimpleNamespace(get_approval_pack=lambda _id: pack, get_impact_report=lambda _id: rep)
     c = act.RolloutContext(registry=reg, audit=InMemoryAuditLog(), gates=gates or OpaGates(opa_bin=OPA),
@@ -127,3 +128,13 @@ def test_unconfigured_worker_refuses_instead_of_guessing():
     with pytest.raises(ApplicationError) as e:
         run(act.record_rollout_audit, "c", "deploy.halted", {})
     assert e.value.type == "NotConfigured"
+
+
+@pytest.mark.skipif(OPA is None, reason="opa binary not available")
+def test_unknown_criticality_is_treated_as_critical_and_needs_two_approvers():
+    """Security review H1: a pack that does not say whether the obligation is critical must not lower the tier."""
+    ctx(approvers=["a"], summary={})
+    d = run(act.evaluate_gates, "c", H, "canary-1", ["shadow"], "pack:1")
+    assert not d["allow"] and d["risk_tier"] == "high" and d["required_approvals"] == 2
+    ctx(approvers=["a", "b"], summary={})
+    assert run(act.evaluate_gates, "c", H, "canary-1", ["shadow"], "pack:1")["allow"]

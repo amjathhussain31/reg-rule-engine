@@ -52,7 +52,7 @@ class DeploymentService:
         adapter.activate(receipt, mode, "all")
         self._audit(case_id, "deploy.activated", deployment_id, engine=engine, mode=mode)
         return {"deployment_id": deployment_id, "engine": engine, "mode": mode, "rule_hash": r.rule_hash,
-                "artifact_id": receipt.artifact_id}
+                "artifact_id": receipt.artifact_id, "receipt": receipt.model_dump(mode="json")}
 
     def activate(self, receipt, mode: str, percent: int, approval_ref: str) -> None:
         """Stage activation (shadow, canary, live) needs a signed token for THIS rule hash and engine whose

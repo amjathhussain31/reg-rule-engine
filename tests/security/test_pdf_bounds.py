@@ -33,13 +33,13 @@ def test_the_memory_limit_stops_a_greedy_parse_and_the_parent_survives():
 
 def test_the_child_environment_holds_no_secrets(monkeypatch):
     seen = {}
-    real = pdf.subprocess.run
+    real = pdf.subprocess.Popen
 
     def spy(*a, **kw):
         seen.update(kw["env"])
         return real(*a, **kw)
     monkeypatch.setenv("LLM_API_KEY", "should-not-leak")
-    monkeypatch.setattr(pdf.subprocess, "run", spy)
+    monkeypatch.setattr(pdf.subprocess, "Popen", spy)
     pdf.pdf_to_text(SAMPLE.read_bytes())
     assert set(seen) == {"PYTHONHASHSEED"}
 

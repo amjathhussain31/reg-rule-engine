@@ -138,7 +138,7 @@ class ApplicabilityAgent:
         try:
             res = bounded_repair(self.client, "applicability", [f"circular:{circular.id}", f"profile:{profile.id}"],
                                  msgs, check, self.max_repairs)
-        except errors.PolicyViolation:
+        except (errors.PolicyViolation, errors.PolicyUnavailable):
             return Applicability(circular_id=cid, verdict="ambiguous", decided_by="rules",
                                  explanation="no model route may receive the bank profile; a human must decide")
         if res.leftover_errors or res.value is None:

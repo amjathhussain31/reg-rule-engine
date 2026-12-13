@@ -42,3 +42,6 @@ select = ["E", "F", "W", "I", "UP", "B"]
 # Without this, `pip install -e .` fails: setuptools sees several top-level folders
 # (data, deploy, schemas, policies, services) and refuses to guess which is the package.
 include = ["services*", "data*"]
+
+[tool.ruff.lint.per-file-ignores]
+"tools/demo_local.py" = ["E501"]   # long console messages
