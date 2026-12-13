@@ -36,7 +36,13 @@ def test_restore_gives_back_a_verifiable_chain_intact_lineage_and_working_trigge
     db.execute(f'DROP SCHEMA "{schema}" CASCADE')                              # the disaster
     with pytest.raises(psycopg.errors.UndefinedTable):
         db.execute(f'SELECT 1 FROM "{schema}".circular')
-    subprocess.run(["pg_restore", "--no-owner", "-d", pg_url, str(dump)], check=True, capture_output=True)
+    done = subprocess.run(["pg_restore", "--no-owner", "-d", pg_url, str(dump)], capture_output=True, text=True)
+    # A newer pg_dump client than the server (CI runner) writes `SET transaction_timeout`, which a 16 server rejects and
+    # pg_restore then exits 1. That one error is harmless; any other error fails the drill (and the assertions below
+    # check the restored state itself).
+    errors = [ln for ln in done.stderr.splitlines() if "error" in ln.lower() and "transaction_timeout" not in ln
+              and "errors ignored on restore" not in ln and "unrecognized configuration parameter" not in ln]
+    assert not errors and done.returncode in (0, 1), done.stderr
 
     reg2 = PostgresRegistry(pg_url, schema=schema)
     log2 = PostgresAuditLog(pg_url, schema=schema)
