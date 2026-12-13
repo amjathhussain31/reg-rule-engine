@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from services.contracts import errors
 from services.contracts.ids import make_id
 from services.contracts.models import Applicability, ApplicabilityReason
 from services.contracts.protocols import GatewayClient
@@ -38,6 +39,9 @@ ENTITY_TERMS = {
 }
 INSTRUMENT_TERMS = {"cards": "cards", "card": "cards", "ppi": "ppi", "upi": "upi", "deposits": "deposits",
                     "loans": "loans", "cash": "cash"}
+
+
+_PROFILE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 @dataclass
@@ -124,7 +128,19 @@ class ApplicabilityAgent:
             return Applicability(circular_id=cid, verdict=d["verdict"], reasons=reasons, decided_by="llm",
                                  explanation=str(d.get("explanation", ""))[:2000]), errs
 
-        res = bounded_repair(self.client, "applicability", [f"circular:{circular.id}"], msgs, check, self.max_repairs)
+        # The bank profile is bank configuration, not public text: it is a NAMED input artefact (`profile:<id>`) so the
+        # gateway joins its label (INTERNAL) into the data class of this call (P9.2 review, applicability). A route
+        # that may not carry INTERNAL data (every cloud model today) refuses the call: the verdict is then "ambiguous"
+        # and a human decides; the profile is never sent under a PUBLIC label.
+        if not _PROFILE_ID.match(profile.id):
+            return Applicability(circular_id=cid, verdict="ambiguous", decided_by="rules",
+                                 explanation="the bank profile id is not a valid artefact id; a human must decide")
+        try:
+            res = bounded_repair(self.client, "applicability", [f"circular:{circular.id}", f"profile:{profile.id}"],
+                                 msgs, check, self.max_repairs)
+        except errors.PolicyViolation:
+            return Applicability(circular_id=cid, verdict="ambiguous", decided_by="rules",
+                                 explanation="no model route may receive the bank profile; a human must decide")
         if res.leftover_errors or res.value is None:
             return Applicability(circular_id=cid, verdict="ambiguous", decided_by="llm",
                                  explanation="the model's answer could not be validated; a human must decide")

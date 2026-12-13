@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
       - run: ruff check .
       - run: PYTHONPATH=. python tools/export_schemas.py --check
       - run: PYTHONPATH=. python tools/check_compose.py
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
       - run: cd console && npm ci --no-audit --no-fund && npm run build && npm test
       - run: |
           npm install -g playwright@1.49.1
@@ -58,7 +58,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
       - name: provision the vector extension (migrations only check for it, ADR 0003)
         run: python -c "import psycopg; c = psycopg.connect('postgresql://regengine:ci-only-throwaway@localhost:5432/regengine', autocommit=True); c.execute('CREATE EXTENSION IF NOT EXISTS vector')"
       - run: python -m pytest tests/db tests/contracts -q -rs
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev]"
+      - run: pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
       - run: python -m pytest tests/differential -q
   supply-chain:
     runs-on: ubuntu-latest
@@ -79,5 +79,5 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with: {python-version: "3.12"}
-      - run: python -m pip install --upgrade pip pip-audit && pip install -e .   # old runner pip would be flagged, not our deps
-      - run: pip-audit
+      - run: python -m pip install --upgrade pip pip-audit   # old runner pip would be flagged, not our deps
+      - run: pip-audit --require-hashes --disable-pip -r requirements.lock   # audits exactly what the Dockerfile installs

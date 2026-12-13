@@ -24,6 +24,7 @@ class CaseWorkflow:
         self._stage = "Received"
         self._rule_hash: str | None = None
         self._decision: Decision | None = None
+        self._data: dict = {}     # ids and hashes only, served by the `status` query to the API and the console
 
     async def _act(self, name: str, args: list, queue: str, minutes: int, retry: RetryPolicy):
         return await workflow.execute_activity(name, args=args, task_queue=queue,
@@ -37,8 +38,11 @@ class CaseWorkflow:
         ing = await self._act("ingest_circular", [case, inp.requested_by, inp.source, cid], TQ_AGENTS_LIGHT, 5,
                               FAST_RETRY)
         self._stage = "Ingested"
+        self._data.update(circular_id=cid, requested_by=inp.requested_by, circular_status=ing["status"],
+                          parent_ref=ing["parent_ref"])
         app = await self._act("check_applicability", [case, cid, ing["status"], ing["parent_ref"]], TQ_AGENTS_GPU, 10,
                               AGENT_RETRY)
+        self._data["applicability"] = app["verdict"]
         if app["verdict"] != "applies":
             self._stage = "NotApplicable" if app["verdict"] == "not_applies" else "NeedsHuman"
             return CaseResult(case_id=case, status=self._stage)
@@ -49,6 +53,7 @@ class CaseWorkflow:
             self._stage = "NoObligations"
             return CaseResult(case_id=case, status=self._stage)
         self._stage = "ObligationsExtracted"
+        self._data["obligation_ids"] = ex["obligation_ids"]
         maps = await self._act("map_policies", [case, ex["obligation_ids"]], TQ_AGENTS_GPU, 15, AGENT_RETRY)
         self._stage = "Mapped"
         ref = await self._act("author_rule", [case, maps, ing["draftable"]], TQ_AGENTS_GPU, 20, AGENT_RETRY)
@@ -61,11 +66,13 @@ class CaseWorkflow:
             self._stage = "RuleInvalid"
             return CaseResult(case_id=case, status=self._stage, rule_hash=ref["rule_hash"])
         self._rule_hash = ref["rule_hash"]
+        self._data["rule"] = ref
         self._stage = "Validated"
         bt = await self._act("run_backtest", [case, ref], TQ_BACKTEST, 30, NO_RETRY)
         self._stage = "Backtested"
         pk = await self._act("build_evidence_pack", [case, ref, bt["impact_id"], ex["critic"], ex["clarifications"]],
                              TQ_AGENTS_LIGHT, 2, FAST_RETRY)
+        self._data.update(impact_id=bt["impact_id"], pack_id=pk["pack_id"], risk_tier=pk.get("risk_tier"))
 
         self._stage = "PendingApproval"
         await workflow.wait_condition(lambda: self._decision is not None)  # waits days or weeks, durably
@@ -96,4 +103,4 @@ class CaseWorkflow:
 
     @workflow.query
     def status(self) -> dict:
-        return {"stage": self._stage, "rule_hash": self._rule_hash}
+        return {"stage": self._stage, "rule_hash": self._rule_hash, **self._data}

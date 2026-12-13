@@ -90,13 +90,116 @@ class InlinePort:
 
 
 class TemporalPort:
-    """Production: starts `CaseWorkflow`, queries `status`, calls the `decide` update. Not run here (needs a server)."""
+    """Production: starts `CaseWorkflow`, queries `status`, calls the `decide` update, lists cases by workflow type.
 
-    def __init__(self, client, task_queue: str = "case-orchestration"):
-        self.client, self.queue = client, task_queue
+    The API calls its port synchronously, the Temporal client is async: one background event loop owns the client and
+    every call waits for its coroutine (bounded by `timeout_s`). Workflow failures become the contract errors the API
+    already maps to HTTP statuses. NOT RUN here (no Temporal server in the web VM): see tests/integration/
+    test_temporal_port.py (skips without a server) and docs/RUN_LOCAL.md."""
 
-    async def start(self, case_id, circular_id, requested_by, source):  # pragma: no cover - needs Temporal
+    def __init__(self, client, task_queue: str = "case-orchestration", timeout_s: float = 30.0):
+        import asyncio
+        import threading
+        self.client, self.queue, self.timeout = client, task_queue, timeout_s
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever, name="temporal-port", daemon=True)
+        self._thread.start()
+
+    @classmethod
+    def connect(cls, address: str, namespace: str = "default", **kw) -> TemporalPort:  # pragma: no cover - needs server
+        import asyncio
+
+        from temporalio.client import Client
+        loop = asyncio.new_event_loop()
+        try:
+            client = loop.run_until_complete(Client.connect(address, namespace=namespace))
+        finally:
+            loop.close()
+        return cls(client, **kw)
+
+    def close(self) -> None:
+        self._loop.call_soon_threadsafe(self._loop.stop)
+        self._thread.join(timeout=5)
+
+    def _run(self, coro):
+        import asyncio
+        try:
+            return asyncio.run_coroutine_threadsafe(coro, self._loop).result(self.timeout)
+        except TimeoutError:
+            raise errors.Conflict("workflow service did not answer in time") from None
+
+    @staticmethod
+    def _wid(case_id: str) -> str:
+        return f"case-{case_id}"
+
+    def start(self, case_id, circular_id, requested_by, source):
+        from temporalio.common import WorkflowIDReusePolicy
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+
         from services.workflow.temporal.models import CaseInput
         from services.workflow.temporal.workflows import CaseWorkflow
-        await self.client.start_workflow(CaseWorkflow.run, CaseInput(case_id, circular_id, requested_by, source),
-                                         id=f"case-{case_id}", task_queue=self.queue)
+
+        async def go():
+            try:
+                await self.client.start_workflow(
+                    CaseWorkflow.run, CaseInput(case_id, circular_id, requested_by, source), id=self._wid(case_id),
+                    task_queue=self.queue, id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE)
+            except WorkflowAlreadyStartedError:
+                raise errors.Conflict(f"case {case_id} already exists") from None
+        self._run(go())
+
+    def status(self, case_id):
+        from temporalio.service import RPCError, RPCStatusCode
+
+        from services.workflow.temporal.workflows import CaseWorkflow
+
+        async def go():
+            try:
+                return await self.client.get_workflow_handle(self._wid(case_id)).query(CaseWorkflow.status)
+            except RPCError as e:
+                if e.status == RPCStatusCode.NOT_FOUND:
+                    raise errors.NotFound(f"case {case_id}") from None
+                raise
+        st = self._run(go())
+        return {**st, "stage": st["stage"]}
+
+    def list(self):
+        async def go():
+            out = []
+            async for wf in self.client.list_workflows("WorkflowType = 'CaseWorkflow'", limit=100):
+                out.append(wf.id.removeprefix("case-"))
+            return out
+        rows = []
+        for cid in self._run(go()):
+            try:
+                st = self.status(cid)
+            except errors.ContractError:
+                continue
+            rows.append({"case_id": cid, "stage": st["stage"], "circular_id": st.get("circular_id"),
+                         "risk_tier": st.get("risk_tier"), "requested_by": st.get("requested_by")})
+        return rows
+
+    def check_decide(self, case_id, approver, rule_hash):
+        st = self.status(case_id)
+        if st["stage"] != "PendingApproval":
+            raise errors.Conflict(f"case is not awaiting approval (stage={st['stage']})")
+        if normalise_subject(approver) == normalise_subject(st.get("requested_by", "")):
+            raise errors.PolicyViolation("maker-checker: the requester cannot decide their own case")
+        if rule_hash != st.get("rule_hash"):
+            raise errors.Conflict("decision references a different rule hash than the one awaiting approval")
+
+    def decide(self, case_id, approver, decision, rule_hash, comment):
+        from temporalio.client import WorkflowUpdateFailedError
+
+        from services.workflow.temporal.models import Decision
+        from services.workflow.temporal.workflows import CaseWorkflow
+
+        async def go():
+            h = self.client.get_workflow_handle(self._wid(case_id))
+            try:
+                return await h.execute_update(CaseWorkflow.decide, Decision(approver, decision, rule_hash, comment))
+            except WorkflowUpdateFailedError as e:
+                msg = str(e.cause) if e.cause else str(e)
+                kind = errors.PolicyViolation if "maker-checker" in msg else errors.Conflict
+                raise kind(msg[:300]) from None
+        return self._run(go())

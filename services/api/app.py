@@ -38,11 +38,16 @@ def _err(status: int, code: str, msg: str) -> JSONResponse:
 _STATUS = {errors.NotFound: 404, errors.Conflict: 409, errors.PolicyViolation: 403, errors.SchemaFailure: 400}
 
 
-def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tuple[str, list[str]]] | None = None,
-               authenticate=None, approvals=None, gates=None, rollouts=None,
+def create_app(*, port, registry, audit, upload_root: Path, gates,
+               users: dict[str, tuple[str, list[str]]] | None = None,
+               authenticate=None, approvals=None, rollouts=None,
                console_dir: Path | None = None) -> FastAPI:
     """`authenticate`: bearer -> Principal | None (P7.2: `OidcAuthenticator` for Keycloak); `users` is the static
-    shortcut for tests (sha256(token) -> (subject, roles)). `approvals`: P6.4 approval service."""
+    shortcut for tests (sha256(token) -> (subject, roles)). `approvals`: P6.4 approval service.
+    `gates` is REQUIRED (P9.2 S5): the Rego maker-checker decides every decision, and when OPA cannot be reached the
+    decision is refused (fail closed), never waved through."""
+    if gates is None or not hasattr(gates, "maker_checker"):
+        raise ValueError("gates (OpaGates) are required: the OPA maker-checker check is mandatory")
     if authenticate is None:
         if users is None:
             raise ValueError("an authenticator (OIDC) or static users are required")
@@ -246,14 +251,13 @@ def create_app(*, port, registry, audit, upload_root: Path, users: dict[str, tup
                              comment=str(body.get("comment", ""))[:2000])
             except ValueError:
                 raise errors.SchemaFailure("decision must be approve, reject or changes; rule_hash a sha256") from None
-            if gates is not None:   # the same Rego policy that CI tests decides here (P7.1); fails closed
-                from services.contracts.registry_support import identity
-                case = registry.get_case(case_id)
-                ok, why = gates.maker_checker(
-                    {"requested_by": identity(case.requested_by), "author": identity(case.author)},
-                    {"id": identity(p.subject), "roles": sorted(p.roles)}, d.decision)
-                if not ok:
-                    raise errors.PolicyViolation("; ".join(why) or "policy denied")
+            from services.contracts.registry_support import identity  # the same Rego policy that CI tests decides
+            case = registry.get_case(case_id)                           # here (P7.1); an OPA error is a denial
+            ok, why = gates.maker_checker(
+                {"requested_by": identity(case.requested_by), "author": identity(case.author)},
+                {"id": identity(p.subject), "roles": sorted(p.roles)}, d.decision)
+            if not ok:
+                raise errors.PolicyViolation("; ".join(why) or "policy denied")
             port.check_decide(case_id, p.subject, d.rule_hash) if hasattr(port, "check_decide") else None
             approval_id = registry.record_approval(case_id, ref, d)              # author can never approve
             port.decide(case_id, p.subject, d.decision, d.rule_hash, d.comment)   # maker-checker + hash binding

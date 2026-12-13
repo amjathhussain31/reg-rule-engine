@@ -11,6 +11,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
+import os
+import subprocess
+import sys
 
 import pdfplumber
 
@@ -55,8 +59,8 @@ def _watermark_lines(chars: list[dict]) -> list[str]:
     return out
 
 
-def pdf_to_text(data: bytes) -> tuple[str, list[str], list[str]]:
-    """(body text with \\f between pages, watermark lines, hidden text snippets)."""
+def _pdf_to_text(data: bytes) -> tuple[str, list[str], list[str]]:
+    """(body text with \\f between pages, watermark lines, hidden text snippets). Runs INSIDE the bounded child."""
     if len(data) > MAX_BYTES * 10:
         raise ParseError("document too large")
     if not data.startswith(b"%PDF-"):
@@ -84,6 +88,46 @@ def pdf_to_text(data: bytes) -> tuple[str, list[str], list[str]]:
     except Exception as e:  # malformed PDF: never leak parser internals, never half-parse
         raise ParseError(f"unreadable PDF ({type(e).__name__})") from None
     return "\f".join(pages), marks, hidden
+
+
+def pdf_to_text(data: bytes, *, timeout_s: float | None = None,
+                mem_mb: int | None = None) -> tuple[str, list[str], list[str]]:
+    """Parse in a child process with a wall-clock limit, a CPU limit and an address-space limit (P9.2 review M5): a
+    hostile PDF can only kill its own child, which becomes a `ParseError`. The child gets an empty environment (no
+    keys, no tokens) and only the document bytes on stdin. Limits: PDF_PARSE_TIMEOUT_S (60), PDF_PARSE_MEM_MB (2048).
+    The memory and CPU limits use `resource` (Linux, macOS); elsewhere only the wall-clock limit applies."""
+    if len(data) > MAX_BYTES * 10:
+        raise ParseError("document too large")
+    if not data.startswith(b"%PDF-"):
+        raise ParseError("not a PDF")
+    timeout = float(timeout_s if timeout_s is not None else os.environ.get("PDF_PARSE_TIMEOUT_S", "60"))
+    mem = int(mem_mb if mem_mb is not None else os.environ.get("PDF_PARSE_MEM_MB", "2048"))
+
+    def limits():  # pragma: no cover - runs in the child between fork and exec
+        try:
+            import resource
+            resource.setrlimit(resource.RLIMIT_AS, (mem * 2**20, mem * 2**20))
+            cpu = int(timeout) + 1
+            resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+        except (ImportError, ValueError, OSError):
+            pass
+    try:
+        done = subprocess.run([sys.executable, "-I", "-m", "services.ingestion.pdf_worker"], input=data,
+                              capture_output=True, timeout=timeout, env={"PYTHONHASHSEED": "0"},
+                              preexec_fn=limits if os.name == "posix" else None)  # noqa: PLW1509
+    except subprocess.TimeoutExpired:
+        raise ParseError("PDF parsing exceeded the time limit") from None
+    except OSError as e:
+        raise ParseError(f"PDF parser could not start ({type(e).__name__})") from None
+    if done.returncode != 0 or len(done.stdout) > 50_000_000:
+        raise ParseError("PDF parsing failed or exceeded its resource limits")
+    try:
+        out = json.loads(done.stdout)
+    except ValueError:
+        raise ParseError("PDF parser returned an unreadable answer") from None
+    if not out.get("ok"):
+        raise ParseError(str(out.get("error", "unreadable PDF"))[:200])
+    return out["text"], list(out["marks"]), list(out["hidden"])
 
 
 def parse_pdf(data: bytes, circular_id: str, title: str, **kw) -> ParseResult:

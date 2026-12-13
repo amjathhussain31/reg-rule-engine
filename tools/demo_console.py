@@ -20,6 +20,7 @@ from services.api.app import create_app
 from services.api.ports import InlinePort
 from services.contracts.fakes.audit import InMemoryAuditLog
 from services.contracts.fakes.registry import InMemoryRegistry
+from services.governance.gates import OpaGates
 from services.rollout.control import RolloutControl
 from services.rollout.core import RolloutStatus, Signals
 from services.rules.backtest import Backtester
@@ -53,7 +54,7 @@ def main(port: int = 8765) -> None:
     ctl = RolloutControl()
     users = {hashlib.sha256(t.encode()).hexdigest(): v for t, v in TOKENS.items()}
     app = create_app(users=users, port=inline, registry=reg, audit=audit, upload_root=tmp,
-                     rollouts=ctl, console_dir=dist)
+                     rollouts=ctl, console_dir=dist, gates=OpaGates())
     data = (ROOT / "samples" / "rbi" / "emandate-framework-2026.pdf").read_bytes()
     name = "uploads/" + hashlib.sha256(data).hexdigest() + ".pdf"
     (tmp / "uploads").mkdir()

@@ -13,12 +13,14 @@ from concurrent.futures import ThreadPoolExecutor
 from temporalio.client import Client
 from temporalio.worker import Worker
 
+from services.rollout.workflow import RollbackWorkflow, RolloutWorkflow  # noqa: E402,I001
+
 from . import real_activities as act
 from .models import TQ_AGENTS_GPU, TQ_AGENTS_LIGHT, TQ_BACKTEST, TQ_ORCHESTRATION
 from .workflows import CaseWorkflow
 
 ROLES = {
-    "orchestration": (TQ_ORCHESTRATION, [CaseWorkflow], []),
+    "orchestration": (TQ_ORCHESTRATION, [CaseWorkflow, RolloutWorkflow, RollbackWorkflow], []),
     "agents-light": (TQ_AGENTS_LIGHT, [], act.LIGHT_ACTIVITIES),
     "agents-gpu": (TQ_AGENTS_GPU, [], act.AGENT_ACTIVITIES),
     "backtest": (TQ_BACKTEST, [], act.BACKTEST_ACTIVITIES),

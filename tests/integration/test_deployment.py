@@ -24,6 +24,7 @@ from services.rules.snapshot import ParquetSnapshotStore
 from services.rules.snapshot_registration import create_and_pin
 from services.workflow.case_steps import CaseDeps, CaseSteps, DocumentStore
 from tests.agents_helpers import GOOD_8A_RULE, TaskClient, emandate_extraction
+from tests.helpers import default_gates
 
 ROOT = Path(__file__).resolve().parents[2]
 USERS = {"t-ana": ("ana", ["analyst"]), "t-appr": ("appr", ["approver"]), "t-aud": ("aud", ["auditor"])}
@@ -45,7 +46,7 @@ def world(tmp_path):
     key, vault = Ed25519PrivateKey.generate(), TokenVault()
     api = TestClient(create_app(users={hashlib.sha256(t.encode()).hexdigest(): v for t, v in USERS.items()},
                                 port=InlinePort(steps), registry=reg, audit=audit, upload_root=tmp_path,
-                                approvals=ApprovalService(key, reg, vault)))
+                                approvals=ApprovalService(key, reg, vault), gates=default_gates()))
     sandbox = SandboxAdapter()
     deploy = DeploymentService(reg, audit, vault, TokenVerifier(key.public_key()), {"sandbox": sandbox})
     return api, deploy, sandbox, reg, audit

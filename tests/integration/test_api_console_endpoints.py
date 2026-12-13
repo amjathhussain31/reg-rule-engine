@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from services.api.app import create_app
 from services.rollout.control import RolloutControl
 from services.rollout.core import RolloutStatus, Signals
+from tests.helpers import default_gates
 from tests.integration.test_api import USERS, H, api, submit  # noqa: F401,F811  (api is a fixture)
 
 
@@ -29,7 +30,7 @@ def test_rollout_controls_need_an_approver_and_are_audited(api, tmp_path):  # no
     ctl.attach("case-1", sig, st)
     users = {hashlib.sha256(t.encode()).hexdigest(): v for t, v in USERS.items()}
     k = TestClient(create_app(users=users, port=c.port, registry=reg, audit=audit, upload_root=tmp_path,
-                              rollouts=ctl))
+                              rollouts=ctl, gates=default_gates()))
     url = "/cases/case-1/rollout/halt"
     assert k.post(url, headers={**H("tok-analyst"), "Idempotency-Key": "a"}).status_code == 403
     assert k.post(url, headers=H("tok-approver")).status_code == 400            # idempotency key required

@@ -9,6 +9,8 @@ import json
 import os
 import shutil
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from services.contracts.models import GateResult
@@ -25,11 +27,41 @@ def find_opa() -> str | None:
 
 
 class OpaGates:
-    def __init__(self, opa_bin: str | None = None, policies: Path = POLICIES, timeout_s: float = 10.0):
+    """`url` (or env OPA_URL, e.g. http://localhost:8181 for the compose `opa` service) selects the OPA server;
+    otherwise the `opa` binary is run per query. Either way an error is a denial, never an allow."""
+
+    def __init__(self, opa_bin: str | None = None, policies: Path = POLICIES, timeout_s: float = 10.0,
+                 url: str | None = None):
+        self.url = (url if url is not None else os.environ.get("OPA_URL", "")).rstrip("/")
         self.bin = opa_bin or find_opa()
         self.policies, self.timeout = policies, timeout_s
 
+    def _query_server(self, query: str, input_doc: dict):
+        if not query.startswith("data.") or not all(p.isidentifier() for p in query[5:].split(".")):
+            raise OpaUnavailable("bad policy path")
+        req = urllib.request.Request(f"{self.url}/v1/data/{query[5:].replace('.', '/')}",
+                                     data=json.dumps({"input": input_doc}).encode(), method="POST",
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:      # noqa: S310 - operator-set http(s) URL
+                return json.loads(r.read(1_000_000)).get("result")
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise OpaUnavailable(f"opa server unreachable ({type(e).__name__})") from None
+
+    def reachable(self) -> bool:
+        """True when a trivial query is answered (startup self-check; decisions still fail closed on their own)."""
+        try:
+            self.query("data.regengine.maker_checker", {"case": {"requested_by": "a", "author": "b"},
+                                                        "actor": {"id": "c", "roles": []}, "decision": "approve"})
+            return True
+        except OpaUnavailable:
+            return False
+
     def query(self, query: str, input_doc: dict):
+        if self.url:
+            if not self.url.startswith(("http://", "https://")):
+                raise OpaUnavailable("OPA_URL must be http(s)")
+            return self._query_server(query, input_doc)
         if not self.bin:
             raise OpaUnavailable("opa binary not found (set OPA_BIN)")
         bundle = [str(p) for p in sorted(self.policies.glob("*.rego")) if not p.name.endswith("_test.rego")]

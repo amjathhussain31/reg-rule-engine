@@ -7,11 +7,15 @@ gateway reads the registry's answer and never keeps its own copy. Two failure mo
 """
 from __future__ import annotations
 
+import re
+
 from services.contracts import errors
 from services.contracts.protocols import Registry
 from services.registry.labels import Label
 
 from .app import LabelStoreUnavailable
+
+_PROFILE = re.compile(r"^profile:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 class RegistryLabelStore:
@@ -19,6 +23,8 @@ class RegistryLabelStore:
         self._registry = registry
 
     def get(self, artifact_id: str) -> Label | None:
+        if _PROFILE.match(artifact_id):
+            return Label.INTERNAL   # a bank profile is bank configuration: always INTERNAL, never stored (P9.2)
         try:
             return self._registry.label_of(artifact_id)
         except errors.NotFound:

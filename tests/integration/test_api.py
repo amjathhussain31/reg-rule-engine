@@ -18,6 +18,7 @@ from services.rules.snapshot import ParquetSnapshotStore
 from services.rules.snapshot_registration import create_and_pin
 from services.workflow.case_steps import CaseDeps, CaseSteps, DocumentStore
 from tests.agents_helpers import GOOD_8A_RULE, TaskClient, emandate_extraction
+from tests.helpers import default_gates
 
 ROOT = Path(__file__).resolve().parents[2]
 USERS = {"tok-analyst": ("ana", ["analyst"]), "tok-approver": ("appr", ["approver"]),
@@ -50,7 +51,7 @@ def api(tmp_path):
     approvals = ApprovalService(Ed25519PrivateKey.generate(), reg, vault)
     app_port = InlinePort(steps)
     app = create_app(users=users, port=app_port, registry=reg, audit=audit, upload_root=tmp_path,
-                     approvals=approvals)
+                     approvals=approvals, gates=default_gates())
     client = TestClient(app)
     client.vault = vault
     client.port = app_port
@@ -135,7 +136,8 @@ def test_opa_maker_checker_runs_at_runtime_and_fails_closed(tmp_path, api):
 def test_api_with_keycloak_tokens_enforces_roles_mfa_and_uses_the_stable_subject(tmp_path, api):
     from tests.unit.test_api_oidc import auth, token
     c, reg, audit = api
-    app = create_app(port=c.port, registry=reg, audit=audit, upload_root=tmp_path, authenticate=auth())
+    app = create_app(port=c.port, registry=reg, audit=audit, upload_root=tmp_path, authenticate=auth(),
+                     gates=default_gates())
     k = TestClient(app)
     analyst = token(sub="sub-analyst", realm_access={"roles": ["analyst"]}, amr=["pwd"])
     data = base64.b64encode((ROOT / "samples/rbi/emandate-framework-2026.pdf").read_bytes()).decode()

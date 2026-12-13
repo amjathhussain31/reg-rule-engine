@@ -31,6 +31,8 @@ class RolloutInput:
     receipt: dict
     plan: dict | None = None
     stage_tokens: dict | None = None   # mode (shadow/canary/live) -> `token:<uuid>` reference (deploy zone redeems)
+    pack_id: str = ""                  # the approval pack the gates read (flags, critic findings), by id
+    expected_rate: str = "0"           # backtest fire rate (decimal string) the monitor compares against
 
 
 @workflow.defn
@@ -52,8 +54,10 @@ class RolloutWorkflow:
         ops = RolloutOps(
             activate=lambda mode, pct: act("activate_rule", [inp.receipt, mode, pct, tokens.get(mode, "")], TQ_DEPLOY),
             deactivate=lambda: act("deactivate_rule", [inp.receipt, tokens.get("shadow", "")], TQ_DEPLOY),
-            monitor=lambda stage: act("monitor_check", [inp.case_id, inp.rule_hash, stage], TQ_MONITOR),
-            gate=lambda stage: act("evaluate_gates", [inp.case_id, inp.rule_hash, stage], TQ_GOVERNANCE),
+            monitor=lambda stage: act("monitor_check", [inp.case_id, inp.rule_hash, stage, inp.expected_rate],
+                                      TQ_MONITOR),
+            gate=lambda stage: act("evaluate_gates", [inp.case_id, inp.rule_hash, stage, list(self.st.history),
+                                                      inp.pack_id], TQ_GOVERNANCE),
             audit=lambda action, detail: act("record_rollout_audit", [inp.case_id, action, detail], TQ_GOVERNANCE),
             sleep=workflow.sleep,
             wait_for=workflow.wait_condition,
@@ -80,3 +84,33 @@ class RolloutWorkflow:
     @workflow.query
     def status(self) -> dict:
         return {"state": self.st.state, "stage": self.st.stage, "breaches": list(self.st.breaches)}
+
+
+@dataclass
+class RollbackInput:
+    case_id: str
+    receipt: dict
+    approval_ref: str      # `token:<uuid>` of any stage token for this rule hash (the deployment zone verifies it)
+
+
+@workflow.defn
+class RollbackWorkflow:
+    """Human-requested rollback of a rule that is already live (the rollout workflow has ended by then). Invariant 6:
+    a pointer flip to the previous immutable version, executed in the deployment zone and VERIFIED; up to 3 attempts."""
+
+    @workflow.run
+    async def run(self, inp: RollbackInput) -> dict:
+        for attempt in range(1, 4):
+            ok = await workflow.execute_activity(
+                "deactivate_rule", args=[inp.receipt, inp.approval_ref], task_queue=TQ_DEPLOY, retry_policy=RETRY,
+                start_to_close_timeout=timedelta(minutes=5))
+            if ok:
+                await workflow.execute_activity(
+                    "record_rollout_audit", args=[inp.case_id, "deploy.rolled_back", {"attempt": attempt,
+                                                                                       "requested_by_human": True}],
+                    task_queue=TQ_GOVERNANCE, retry_policy=RETRY, start_to_close_timeout=timedelta(minutes=5))
+                return {"state": "rolled_back", "attempts": attempt}
+        await workflow.execute_activity(
+            "record_rollout_audit", args=[inp.case_id, "deploy.halted", {"rollback_verified": False}],
+            task_queue=TQ_GOVERNANCE, retry_policy=RETRY, start_to_close_timeout=timedelta(minutes=5))
+        return {"state": "rollback_unverified", "attempts": 3}

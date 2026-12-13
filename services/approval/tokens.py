@@ -63,6 +63,7 @@ class ApprovalService:
         self._key, self.registry, self.vault = private_key, registry, vault
         self.engines, self.max_stage, self.clock = list(engines), max_stage, clock
         self._approvers: dict[str, set[str]] = {}   # rule hash -> distinct approvers (in memory, like the nonce set)
+        self._acked: dict[str, set[str]] = {}       # rule hash -> guardrail flags a human acknowledged (in memory)
 
     def _mint(self, case_id: str, ref: RuleRef, decision: Decision, principal, max_stage: str) -> str:
         if decision.decision != "approve":
@@ -84,6 +85,26 @@ class ApprovalService:
         body = _canonical(claims)
         tok = ApprovalToken(token=f"{_b64(body)}.{_b64(self._key.sign(body))}", claims=claims)
         return self.vault.put(tok)
+
+    def approvers_of(self, rule_hash: str) -> list[str]:
+        """Distinct approvers (normalised ids) recorded for this rule hash: the gates' input (P9.2 S2)."""
+        return sorted(self._approvers.get(rule_hash, set()))
+
+    def acknowledged_of(self, rule_hash: str) -> list[str]:
+        return sorted(self._acked.get(rule_hash, set()))
+
+    def acknowledge(self, case_id: str, ref: RuleRef, principal, flags: list[str]) -> None:
+        """An approver (not the requester or author) acknowledges guardrail flags for this exact rule hash.
+        The gates compare the impact report's flags with this set; nothing is acknowledged by default."""
+        if "approver" not in principal.roles:
+            raise errors.PolicyViolation("only an approver can acknowledge guardrail flags")
+        case = self.registry.get_case(case_id)
+        who = normalise_subject(principal.subject)
+        if who in (normalise_subject(case.requested_by), normalise_subject(case.author)):
+            raise errors.PolicyViolation("maker-checker: requester or author cannot acknowledge flags")
+        if len(flags) > 50 or any(not isinstance(f, str) or len(f) > 200 for f in flags):
+            raise errors.SchemaFailure("at most 50 flags of up to 200 characters")
+        self._acked.setdefault(ref.rule_hash, set()).update(flags)
 
     def issue(self, case_id: str, ref: RuleRef, decision: Decision, principal) -> str:
         return self._mint(case_id, ref, decision, principal, self.max_stage)

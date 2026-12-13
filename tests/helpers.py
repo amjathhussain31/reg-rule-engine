@@ -53,3 +53,26 @@ def fires(rule_dict: dict, records: list[dict]) -> dict[str, bool]:
     sql_res, py_res = run_sql(c, con), evaluate_rule(c, records)
     assert sql_res == py_res, f"evaluators disagree: {diff_rule(c, records, con)}"
     return py_res
+
+
+class StubGates:
+    """Test double for `OpaGates.maker_checker` when no `opa` binary is installed: the same three rules as
+    policies/opa/maker_checker.rego (approver role, not the requester, not the author). Tests that are ABOUT the policy
+    use the real OpaGates (tests/unit/test_governance_opa.py, tests/integration/test_api.py)."""
+
+    def maker_checker(self, case, actor, decision):
+        norm = lambda x: x.lower().replace(" ", "")  # noqa: E731
+        deny = []
+        if "approver" not in actor["roles"]:
+            deny.append("actor lacks the approver role")
+        if norm(actor["id"]) in (norm(case["requested_by"]), norm(case["author"])):
+            deny.append("requester or author cannot decide")
+        if decision not in ("approve", "reject", "changes"):
+            deny.append("unknown decision")
+        return (not deny), deny
+
+
+def default_gates():
+    """The real Rego through `opa` when the binary is available (CI always has it), otherwise the stub."""
+    from services.governance.gates import OpaGates, find_opa
+    return OpaGates() if find_opa() else StubGates()

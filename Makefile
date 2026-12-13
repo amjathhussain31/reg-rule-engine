@@ -1,6 +1,11 @@
-.PHONY: up down app test test-fast fuzz lint schemas check-schemas compose-lint opa-test
+.PHONY: up down app test test-fast fuzz lint schemas check-schemas compose-lint opa-test lock install demo
 PY ?= python3
 
+install:       ## install from the hash-pinned lock (use a Python 3.12 virtualenv)
+	pip install --require-hashes -r requirements-dev.lock && pip install --no-deps -e .
+lock:          ## regenerate requirements*.lock after changing pyproject.toml dependencies (needs pip-tools)
+	pip-compile --generate-hashes --quiet --strip-extras -o requirements.lock pyproject.toml
+	pip-compile --generate-hashes --quiet --strip-extras --extra dev -o requirements-dev.lock pyproject.toml
 up:            ## start the infrastructure stack
 	docker compose up -d
 down:

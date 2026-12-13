@@ -32,3 +32,22 @@ def test_undecidable_profile_goes_to_the_llm_and_bad_citations_become_ambiguous(
     assert a.verdict == "applies" and a.decided_by == "llm" and good.calls[0]["task"] == "applicability"
     bad = ScriptedClient({"verdict": "applies", "reasons": [{"clause_id": "made-up", "confidence": "1"}]})
     assert ApplicabilityAgent(bad).run(r.circular, assess(r), odd).verdict == "ambiguous"
+
+
+def test_bank_profile_is_a_named_input_artefact_and_a_refusing_route_means_a_human_decides():
+    from services.contracts import errors
+
+    r = sample("emandate-framework-2026.pdf", "RBI-EMANDATE-2026")
+    odd = BankProfile(id="X", licence="payments_bank", products=["deposits"], roles=["issuer"])
+    good = ScriptedClient({"verdict": "ambiguous", "reasons": [], "explanation": "unclear"})
+    ApplicabilityAgent(good).run(r.circular, assess(r), odd)
+    assert good.calls[0]["artifacts"] == ["circular:RBI-EMANDATE-2026", "profile:X"]
+
+    class Refusing:
+        def chat(self, *a, **k):
+            raise errors.PolicyViolation("no route may carry internal data")
+    a = ApplicabilityAgent(Refusing()).run(r.circular, assess(r), odd)
+    assert a.verdict == "ambiguous" and "human" in a.explanation
+    weird = BankProfile(id="x y<>", licence="payments_bank", products=["deposits"], roles=["issuer"])
+    assert ApplicabilityAgent(good).run(r.circular, assess(r), weird).verdict == "ambiguous"
+    assert len(good.calls) == 1                                       # a bad profile id never reached the model

@@ -60,3 +60,12 @@ def test_a_label_raised_in_the_registry_is_seen_on_the_next_call():
     assert _call(c, "x").status_code == 200
     reg.labels["x"] = Label.RESTRICTED
     assert _call(c, "x").json()["error"]["code"] == "restricted_data"
+
+
+def test_a_bank_profile_artefact_is_always_internal_and_needs_no_stored_row():
+    from services.contracts.fakes.registry import InMemoryRegistry
+    from services.gateway.label_store import RegistryLabelStore
+    from services.registry.labels import Label
+    store = RegistryLabelStore(InMemoryRegistry())
+    assert store.get("profile:BANK-1") == Label.INTERNAL
+    assert store.get("profile:") is None and store.get("profile:a b") is None and store.get("profile:../x") is None

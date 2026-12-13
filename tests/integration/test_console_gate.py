@@ -15,6 +15,7 @@ import uvicorn
 from services.api.app import create_app
 from services.rollout.control import RolloutControl
 from services.rollout.core import RolloutStatus, Signals
+from tests.helpers import default_gates
 from tests.integration.test_api import USERS, api, submit  # noqa: F401,F811  (api is a fixture)
 
 CONSOLE = Path(__file__).resolve().parents[2] / "console"
@@ -39,7 +40,7 @@ def test_reviewer_completes_a_case_in_the_browser(api, tmp_path):  # noqa: F811
     ctl.attach("case-1", Signals(), RolloutStatus(stage="shadow", state="running"))
     users = {hashlib.sha256(t.encode()).hexdigest(): v for t, v in USERS.items()}
     app = create_app(users=users, port=c.port, registry=reg, audit=audit, upload_root=tmp_path, rollouts=ctl,
-                     console_dir=CONSOLE / "dist")
+                     gates=default_gates(), console_dir=CONSOLE / "dist")
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
