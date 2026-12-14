@@ -1,11 +1,10 @@
 """P9.2 S2: `RolloutWorkflow` under Temporal with real activities on all four queues (deploy, governance, monitor,
 orchestration). Needs Temporal's time-skipping test server (downloaded on first use; CI runs it, a sandbox without the
 host skips). The `rig` test runs everywhere and covers all of it except the Temporal server itself."""
-import asyncio
 import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -150,11 +149,11 @@ async def test_breach_halts_rolls_back_and_waits_for_a_human_under_temporal(env)
             st = await h.query(RolloutWorkflow.status)
             if st["state"] == "rolled_back":
                 break
-            await asyncio.sleep(0.2)
+            await env.sleep(timedelta(minutes=30))  # dwell timers move only when time is advanced
         assert st["state"] == "rolled_back" and st["breaches"]
         assert rig.ad.current("R-1") is None                      # pointer flipped back, nothing deleted
         assert rig.hash in rig.ad.engine.artifacts
-        await asyncio.sleep(1)
+        await env.sleep(timedelta(days=2))                       # two simulated days: still waiting for a human
         assert (await h.query(RolloutWorkflow.status))["state"] == "rolled_back"   # never resumes by itself
         await h.signal(RolloutWorkflow.abandon)
         assert (await h.result())["state"] == "abandoned"
