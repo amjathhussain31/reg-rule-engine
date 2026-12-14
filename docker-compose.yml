@@ -25,9 +25,9 @@ services:
 
   temporal:                      # DEV server only (SQLite). Production uses temporalio/server + its own Postgres.
     image: temporalio/temporal:1.10.2     # pinned (was :latest)
-    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/data/temporal.db"]
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/home/temporal/temporal.db"]
     ports: ["127.0.0.1:7233:7233", "127.0.0.1:8233:8233"]    # gRPC frontend, Web UI
-    volumes: [temporaldata:/data]
+    volumes: [temporaldata:/home/temporal]   # /home/temporal is owned by the image user; a volume on /data was root-owned (SQLite: unable to open database file)
 
   opa:
     image: openpolicyagent/opa:1.23.1     # pinned (was :latest; newest stable release tag, :latest matched no version tag)

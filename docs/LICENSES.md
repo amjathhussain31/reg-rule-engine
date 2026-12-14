@@ -44,3 +44,14 @@ must be re-checked when image tags are pinned.
 
 **Not yet verified:** PostgreSQL server itself, vLLM, Ollama, every LLM model licence (chosen only after the
 parity harness exists), Redis/Valkey (not used), Docker base images.
+
+## Image digests (2026-12-14, first Docker run, Docker Desktop on WSL2; `docker image inspect`)
+Tags stay the pin in `docker-compose.yml`; these are what those tags resolved to on this date (amd64).
+| Image | Digest |
+|---|---|
+| `pgvector/pgvector` | `sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30` |
+| `temporalio/temporal:1.10.2` | `sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00` |
+| `openpolicyagent/opa:1.23.1` | `sha256:b4a5203fcec399b3e5e246197dcdc7677c5adf6aa9e32c4b71d31231d118f9ae` |
+| `quay.io/keycloak/keycloak:26.8.2` | `sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406` |
+| `prom/prometheus` | `sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06` |
+| `grafana/grafana` | `sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2` |
