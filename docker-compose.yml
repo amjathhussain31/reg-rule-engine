@@ -12,7 +12,7 @@ x-case-worker: &case-worker
   DOCUMENT_ROOT: /app/var/docs
   SNAPSHOT_ROOT: /app/var/snapshots
   SNAPSHOT_ID: "snapshot:demo"
-  GATEWAY_URL: "http://gateway:8000"
+  GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}     # http://gateway-scripted:8000 for the scripted demo
   BANK_PROFILE_JSON: '{"id": "LOCAL-BANK", "licence": "scheduled_commercial_bank", "products": ["cards", "upi"], "roles": ["issuer"]}'
 
 x-dev-db: &dev-db
@@ -163,6 +163,12 @@ services:
       migrate: {condition: service_completed_successfully}
       temporal: {condition: service_started}
       opa: {condition: service_started}
+    restart: on-failure
+
+  gateway-scripted:              # DEMO ONLY: fixed answers instead of a model (tools/scripted_gateway.py)
+    profiles: ["scripted"]
+    image: reg-rule-engine:local
+    command: ["uvicorn", "tools.scripted_gateway:app", "--host", "0.0.0.0", "--port", "8000"]
     restart: on-failure
 
   exporter:                      # Prometheus metrics from Postgres: audit chain, rollouts, approval queue

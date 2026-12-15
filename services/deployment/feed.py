@@ -40,8 +40,9 @@ def stage_of(mode: str, scope: str) -> str:
 
 
 def spike(records: list[dict]) -> list[dict]:
-    return [{**r, "txn.mandate": "recurring", "txn.auth": None, "txn.amount": Decimal("20000") + (i % 7) * 1000}
-            for i, r in enumerate(records)]
+    # auth "none" (not NULL: `txn.auth != 'afa'` is false for NULL under the spec's NULL rules) and a retail purpose
+    return [{**r, "txn.mandate": "recurring", "txn.auth": "none", "txn.purpose": "retail",
+             "txn.amount": Decimal("20000") + (i % 7) * 1000} for i, r in enumerate(records)]
 
 
 class TrafficFeed:

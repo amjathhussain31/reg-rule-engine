@@ -70,6 +70,7 @@ def test_a_traffic_spike_is_a_real_breach_in_a_canary():
         feed.step()
     v = verdict(seen, receipt.rule_hash, "canary-10", expected)
     assert not v["healthy"] and v["breaches"] and "outside" in v["breaches"][0]
+    assert Decimal(str(v["metrics"]["alert_rate"])) > expected * Decimal("1.25")   # the rate went UP, not down
 
 
 def test_canary_stage_sees_only_its_bucket_and_shadow_raises_no_engine_alert():
