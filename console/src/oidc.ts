@@ -47,9 +47,30 @@ export async function finishLogin(): Promise<string | null> {
   });
   const data = await r.json();
   if (!r.ok || !data.access_token) throw new Error(data.error_description ?? "token request failed");
+  if (data.refresh_token) sessionStorage.setItem("refresh", data.refresh_token);
   return data.access_token as string;
 }
 
-export const logoutUrl = () =>
-  `${ISSUER}/protocol/openid-connect/logout?` +
+/** Keycloak access tokens are short (5 minutes). Trade the refresh token (same tab, sessionStorage) for a new access
+ *  token; the session keeps its one-time-code evidence (`amr`), so an approver stays an approver. Returns null when the
+ *  Keycloak session is over (idle 30 min or signed out): the caller then sends the user to sign in again. */
+export async function refreshAccessToken(): Promise<string | null> {
+  const refresh = sessionStorage.getItem("refresh");
+  if (!refresh) return null;
+  try {
+    const r = await fetch(`${ISSUER}/protocol/openid-connect/token`, {
+      method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", client_id: CLIENT_ID, refresh_token: refresh }),
+    });
+    const data = await r.json();
+    if (!r.ok || !data.access_token) { sessionStorage.removeItem("refresh"); return null; }
+    if (data.refresh_token) sessionStorage.setItem("refresh", data.refresh_token);
+    return data.access_token as string;
+  } catch { return null; }
+}
+
+export const logoutUrl = () => {
+  sessionStorage.removeItem("refresh");
+  return `${ISSUER}/protocol/openid-connect/logout?` +
   new URLSearchParams({ client_id: CLIENT_ID, post_logout_redirect_uri: redirectUri() });
+};

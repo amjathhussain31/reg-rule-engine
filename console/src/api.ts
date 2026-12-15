@@ -16,15 +16,27 @@ export const setToken = (t: string) => {
 };
 export const hasToken = () => token.length > 0;
 
+/** Set by the app: trades the refresh token for a new access token (null = the sign-in is over). */
+let refresher: (() => Promise<string | null>) | null = null;
+export const setRefresher = (f: () => Promise<string | null>) => { refresher = f; };
+let refreshing: Promise<string | null> | null = null;   // one refresh at a time when several calls get 401 together
+
 export function newKey(): string {
   return "ui-" + crypto.randomUUID().replace(/-/g, "").slice(0, 32);
 }
 
-async function call<T = Json>(method: string, path: string, body?: unknown, key?: string): Promise<T> {
+async function call<T = Json>(method: string, path: string, body?: unknown, key?: string, retried = false): Promise<T> {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (key) headers["Idempotency-Key"] = key;
   const r = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (r.status === 401 && !retried && refresher) {      // access token expired: refresh once and repeat (same idempotency key)
+    refreshing ??= refresher().finally(() => { refreshing = null; });
+    const fresh = await refreshing;
+    if (fresh) { setToken(fresh); return call<T>(method, path, body, key, true); }
+    setToken("");                                       // the sign-in is over: back to the sign-in screen
+    window.location.reload();
+  }
   const text = await r.text();
   const data = text ? JSON.parse(text) : {};
   if (!r.ok) throw new ApiError(r.status, data?.error?.code ?? "error", data?.error?.message ?? r.statusText);

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, hasToken, Json, newKey, setToken } from "./api";
-import { finishLogin, logoutUrl, startLogin } from "./oidc";
+import { api, ApiError, hasToken, Json, newKey, setRefresher, setToken } from "./api";
+import { finishLogin, logoutUrl, refreshAccessToken, startLogin } from "./oidc";
+
+setRefresher(refreshAccessToken);
 import { barWidth, pct, shortHash } from "./format";
 
 const TABS = ["Evidence", "Lineage", "Impact", "Diff", "Obligations", "Decision", "Rollout", "Audit"] as const;
