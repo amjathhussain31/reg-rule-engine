@@ -57,13 +57,52 @@ class TokenVault:
             raise errors.NotFound("unknown approval reference") from None
 
 
+class MemoryNonces:
+    """Used-nonce set in this process's memory (tests, the inline demo). The deployed form is
+    `pg_store.PostgresNonces`: the INSERT is the atomic consume, shared by every deploy worker."""
+
+    def __init__(self):
+        self._used: set[str] = set()
+
+    def consume(self, nonce: str, rule_hash: str) -> bool:
+        """True when this call is the first use."""
+        if nonce in self._used:
+            return False
+        self._used.add(nonce)
+        return True
+
+    def seen(self, nonce: str) -> bool:
+        return nonce in self._used
+
+
+class MemoryApprovalState:
+    """Distinct approvers and acknowledged guardrail flags per rule hash, in memory. Deployed form:
+    `pg_store.PostgresApprovalState`, so the governance worker sees what the API recorded."""
+
+    def __init__(self):
+        self._approvers: dict[str, set[str]] = {}
+        self._acked: dict[str, set[str]] = {}
+
+    def add_approver(self, rule_hash: str, who: str) -> None:
+        self._approvers.setdefault(rule_hash, set()).add(who)
+
+    def approvers(self, rule_hash: str) -> list[str]:
+        return sorted(self._approvers.get(rule_hash, set()))
+
+    def acknowledge(self, rule_hash: str, flags: list[str]) -> None:
+        self._acked.setdefault(rule_hash, set()).update(flags)
+
+    def acknowledged(self, rule_hash: str) -> list[str]:
+        return sorted(self._acked.get(rule_hash, set()))
+
+
 class ApprovalService:
     def __init__(self, private_key: Ed25519PrivateKey, registry, vault: TokenVault, *,
-                 engines: tuple[str, ...] = ("sandbox",), max_stage: str = "shadow", clock=lambda: datetime.now(UTC)):
+                 engines: tuple[str, ...] = ("sandbox",), max_stage: str = "shadow", clock=lambda: datetime.now(UTC),
+                 state=None):
         self._key, self.registry, self.vault = private_key, registry, vault
         self.engines, self.max_stage, self.clock = list(engines), max_stage, clock
-        self._approvers: dict[str, set[str]] = {}   # rule hash -> distinct approvers (in memory, like the nonce set)
-        self._acked: dict[str, set[str]] = {}       # rule hash -> guardrail flags a human acknowledged (in memory)
+        self.state = state if state is not None else MemoryApprovalState()   # approvers and acknowledged flags
 
     def _mint(self, case_id: str, ref: RuleRef, decision: Decision, principal, max_stage: str) -> str:
         if decision.decision != "approve":
@@ -76,7 +115,7 @@ class ApprovalService:
         who = normalise_subject(principal.subject)
         if who in (normalise_subject(case.requested_by), normalise_subject(case.author)):
             raise errors.PolicyViolation("maker-checker: requester or author cannot approve")
-        self._approvers.setdefault(ref.rule_hash, set()).add(who)
+        self.state.add_approver(ref.rule_hash, who)
         now = self.clock()
         claims = ApprovalClaims(case_id=case_id, rule_id=ref.rule_id, version=ref.version, rule_hash=ref.rule_hash,
                                 approver=principal.subject, role="approver", target_engines=self.engines,
@@ -88,10 +127,10 @@ class ApprovalService:
 
     def approvers_of(self, rule_hash: str) -> list[str]:
         """Distinct approvers (normalised ids) recorded for this rule hash: the gates' input (P9.2 S2)."""
-        return sorted(self._approvers.get(rule_hash, set()))
+        return self.state.approvers(rule_hash)
 
     def acknowledged_of(self, rule_hash: str) -> list[str]:
-        return sorted(self._acked.get(rule_hash, set()))
+        return self.state.acknowledged(rule_hash)
 
     def acknowledge(self, case_id: str, ref: RuleRef, principal, flags: list[str]) -> None:
         """An approver (not the requester or author) acknowledges guardrail flags for this exact rule hash.
@@ -104,7 +143,7 @@ class ApprovalService:
             raise errors.PolicyViolation("maker-checker: requester or author cannot acknowledge flags")
         if len(flags) > 50 or any(not isinstance(f, str) or len(f) > 200 for f in flags):
             raise errors.SchemaFailure("at most 50 flags of up to 200 characters")
-        self._acked.setdefault(ref.rule_hash, set()).update(flags)
+        self.state.acknowledge(ref.rule_hash, flags)
 
     def issue(self, case_id: str, ref: RuleRef, decision: Decision, principal) -> str:
         return self._mint(case_id, ref, decision, principal, self.max_stage)
@@ -119,7 +158,7 @@ class ApprovalService:
         if required_approvers < 1:
             raise errors.SchemaFailure("at least one approver is required")
         ref_tok = self._mint(case_id, ref, decision, principal, stage)
-        have = len(self._approvers.get(ref.rule_hash, set()))
+        have = len(self.state.approvers(ref.rule_hash))
         if have < required_approvers:
             raise errors.PolicyViolation(f"{stage} needs {required_approvers} distinct approvers, has {have}")
         return ref_tok
@@ -128,13 +167,13 @@ class ApprovalService:
 class TokenVerifier:
     """Deployment zone only. Holds the PUBLIC key and the used-nonce set (single use)."""
 
-    def __init__(self, public_key: Ed25519PublicKey, leeway: timedelta = timedelta(seconds=10)):
+    def __init__(self, public_key: Ed25519PublicKey, leeway: timedelta = timedelta(seconds=10), nonces=None):
         """`leeway`: clock skew tolerated on the NOT-BEFORE bound only. The approval service and the deployment zone are
         separate processes (soon separate hosts) and a WSL2 laptop clock was measured stepping back by up to 6 s, so a
         token minted a moment ago must not look "not yet valid". Expiry is strict; signature, hash, engine and
         single use are unaffected."""
         self._pub = public_key
-        self._used: set[str] = set()
+        self._nonces = nonces if nonces is not None else MemoryNonces()
         self.leeway = leeway
 
     def verify(self, token: ApprovalToken, expected_rule_hash: str, engine: str, now: datetime, *,
@@ -152,8 +191,9 @@ class TokenVerifier:
             raise errors.PolicyViolation("approval token does not cover this engine")
         if not claims.issued_at - self.leeway <= now < claims.expires_at:
             raise errors.PolicyViolation("approval token is expired or not yet valid")
-        if claims.nonce in self._used:
-            raise errors.PolicyViolation("approval token was already used")
         if consume:   # publish consumes; stage activation (consume=False) re-checks signature, hash, engine, expiry
-            self._used.add(claims.nonce)
+            if not self._nonces.consume(claims.nonce, claims.rule_hash):   # atomic: the first caller wins
+                raise errors.PolicyViolation("approval token was already used")
+        elif self._nonces.seen(claims.nonce):
+            raise errors.PolicyViolation("approval token was already used")
         return claims

@@ -116,7 +116,7 @@ services:
   api:
     profiles: ["app"]
     image: reg-rule-engine:local
-    command: ["uvicorn", "services.api.serve:app", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["uvicorn", "services.governance.host:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       DATABASE_URL: *dburl
       TEMPORAL_ADDRESS: "temporal:7233"
@@ -125,10 +125,15 @@ services:
       AUTH_MODE: ${AUTH_MODE:-dev-tokens}       # `oidc` once Keycloak login is wired (OIDC_* below)
       ALLOW_DEV_TOKENS: "1"                     # local compose only
       DEV_TOKENS_FILE: /run/secrets/dev_tokens.json
+      APPROVAL_SIGNING_KEY_FILE: /run/secrets/approval_signing.pem   # the private key: this container ONLY (ADR 0005)
+      ROLLOUT_PLAN: ${ROLLOUT_PLAN:-local}      # `spec` = 24 h shadow and long dwells
       OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/realms/regengine}
       OIDC_AUDIENCE: ${OIDC_AUDIENCE:-regengine-api}
       OIDC_JWKS_URL: ${OIDC_JWKS_URL:-http://keycloak:8080/realms/regengine/protocol/openid-connect/certs}
-    volumes: [appdata:/app/var, "./.run/secrets/dev_tokens.json:/run/secrets/dev_tokens.json:ro"]
+    volumes:
+      - appdata:/app/var
+      - "./.run/secrets/dev_tokens.json:/run/secrets/dev_tokens.json:ro"
+      - "./.run/secrets/approval_signing.pem:/run/secrets/approval_signing.pem:ro"
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -177,6 +182,50 @@ services:
     env_file: [{path: ./.run/runtime.env, required: false}]
     volumes: [appdata:/app/var]
     depends_on: *case-deps
+    restart: on-failure
+
+  worker-deploy:                 # the deployment zone: the only process that reaches rule engines; PUBLIC key only
+    profiles: ["app"]
+    image: reg-rule-engine:local
+    command: ["python", "-m", "services.deployment.serve"]
+    environment:
+      DATABASE_URL: *dburl
+      TEMPORAL_ADDRESS: "temporal:7233"
+      APPROVAL_PUBLIC_KEY_FILE: /run/secrets/approval_public.pem
+    volumes: ["./.run/secrets/approval_public.pem:/run/secrets/approval_public.pem:ro"]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      temporal: {condition: service_started}
+    restart: on-failure
+
+  worker-governance:             # gates (OPA) and rollout audit; no key, no engine access
+    profiles: ["app"]
+    image: reg-rule-engine:local
+    command: ["python", "-m", "services.rollout.serve"]
+    environment:
+      ROLLOUT_ROLE: governance
+      DATABASE_URL: *dburl
+      TEMPORAL_ADDRESS: "temporal:7233"
+      OPA_URL: "http://opa:8181"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      temporal: {condition: service_started}
+      opa: {condition: service_started}
+    restart: on-failure
+
+  worker-monitor:                # compares what the engine reported with the plan's tolerance
+    profiles: ["app"]
+    image: reg-rule-engine:local
+    command: ["python", "-m", "services.rollout.serve"]
+    environment:
+      ROLLOUT_ROLE: monitor
+      DATABASE_URL: *dburl
+      TEMPORAL_ADDRESS: "temporal:7233"
+      OPA_URL: "http://opa:8181"
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      temporal: {condition: service_started}
+      opa: {condition: service_started}
     restart: on-failure
 
 volumes:

@@ -14,6 +14,8 @@ import secrets
 from pathlib import Path
 
 import yaml
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 ROOT = Path(__file__).resolve().parent.parent
 RUN = ROOT / ".run"
@@ -50,6 +52,19 @@ def main() -> None:
     # The API container runs as uid 10001, not as you, so this ONE file must be world-readable. It holds local dev
     # bearer tokens only (replaced by Keycloak login); the folder stays 0700, so other host users cannot reach it.
     dev.chmod(0o644)
+
+    # Approval signing key (ADR 0005): the private half is mounted ONLY into the api container, the public half into
+    # the deployment worker. Idempotent: an existing key is kept, or every outstanding token would stop verifying.
+    priv, pub = SECRETS / "approval_signing.pem", SECRETS / "approval_public.pem"
+    if not priv.exists():
+        key = Ed25519PrivateKey.generate()
+        priv.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption()))
+        pub.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
+                                                      serialization.PublicFormat.SubjectPublicKeyInfo))
+    # Containers run as uid 10001, so the files must be readable by "other"; the folder (0700) is the host barrier.
+    priv.chmod(0o644)
+    pub.chmod(0o644)
 
     env = RUN / "runtime.env"
     env.write_text(f"AGENT_TOKEN={agent}\nCRITIC_TOKEN={critic}\n")
