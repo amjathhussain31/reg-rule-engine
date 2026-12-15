@@ -84,7 +84,9 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.16.0       # pinned (was :latest)
-    volumes: ["./deploy/compose/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    volumes:
+      - "./deploy/compose/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+      - "./deploy/compose/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro"
     ports: ["127.0.0.1:9090:9090"]
 
   grafana:                       # AGPL-3.0 (verified); see docs/LICENSES.md
@@ -92,6 +94,9 @@ services:
     environment:
       # No default on purpose: compose refuses to start until you set it (shell or the git-ignored .env).
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env or the shell}
+    volumes:
+      - "./deploy/compose/grafana/provisioning:/etc/grafana/provisioning:ro"
+      - "./deploy/compose/grafana/dashboards:/var/lib/grafana/dashboards:ro"
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [prometheus]
 
@@ -158,6 +163,15 @@ services:
       migrate: {condition: service_completed_successfully}
       temporal: {condition: service_started}
       opa: {condition: service_started}
+    restart: on-failure
+
+  exporter:                      # Prometheus metrics from Postgres: audit chain, rollouts, approval queue
+    profiles: ["app"]
+    image: reg-rule-engine:local
+    command: ["uvicorn", "services.observability.exporter:app", "--host", "0.0.0.0", "--port", "9100"]
+    environment: {DATABASE_URL: *dburl}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
     restart: on-failure
 
   worker-orchestration:

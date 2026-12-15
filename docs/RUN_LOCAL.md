@@ -76,7 +76,7 @@ Open (printed at the end):
 | Approval console | http://127.0.0.1:8000/ (paste a demo token, e.g. `demo-asha`) |
 | API docs | http://127.0.0.1:8000/docs |
 | Temporal UI | http://localhost:8233 (workflows `case-demo-case`, `rollout-demo-case`, `rollback-demo-case`) |
-| Grafana | http://localhost:3000, user `admin`, password = `$GRAFANA_ADMIN_PASSWORD` (the demo sets `demo-only-change-me` if unset). Empty dashboards, see above |
+| Grafana | http://localhost:3000, user `admin`, password = `GRAFANA_ADMIN_PASSWORD` from your git-ignored `.env` (no default exists anywhere) |
 | Prometheus | http://localhost:9090 |
 
 Stop: Ctrl-C, then `docker compose down` (add `-v` to delete the database and Temporal history).
@@ -104,7 +104,7 @@ drill: never point `DATABASE_URL` at the database the application uses. To run p
 |---|---|
 | `the Docker daemon is not running` | Start Docker Desktop / `sudo systemctl start docker`, or use `make demo-inline` |
 | `error getting credentials` / image pull denied | `docker logout`, retry; or you are offline/behind a proxy: configure Docker's proxy |
-| `GRAFANA_ADMIN_PASSWORD` is required | Only if you run `docker compose` by hand: `export GRAFANA_ADMIN_PASSWORD=anything` |
+| `GRAFANA_ADMIN_PASSWORD` is required | Put `GRAFANA_ADMIN_PASSWORD=<your choice>` in `.env` (compose reads it; there is no default) |
 | `port is already allocated` (5432, 3000, 7233, 8000...) | Stop the other program, or `make demo` with `--port 8001` for the API: `PYTHONPATH=. python tools/demo_local.py --port 8001` |
 | `temporal did not become ready` | `docker compose logs temporal`; first start can take a minute. Image `temporalio/temporal:1.10.2` must have pulled |
 | `migrations failed: ... extension "vector"` | The Postgres image must be `pgvector/pgvector`; `docker compose down -v` then retry so the init script runs |

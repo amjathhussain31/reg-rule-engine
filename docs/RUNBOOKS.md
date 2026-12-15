@@ -66,3 +66,9 @@ distinct approvers per rule hash. Before splitting them across machines, replace
 - used-token (nonce) set -> a table with a unique key on the nonce, written by the deployment zone;
 - approvers per rule hash -> read from the approval records in the registry instead of memory.
 Until then do not run more than one deployment worker, and do not run the governance activities away from the API.
+
+## exporter-down
+**Meaning:** Prometheus cannot scrape the gateway or the platform exporter, or the exporter cannot read Postgres. While
+this is true the other alerts are blind (silence is not health).
+**Do:** `docker compose --profile app ps exporter gateway`; `docker compose logs exporter | tail`; check Postgres is
+healthy. Restart the exporter (`docker compose --profile app up -d exporter`). Do not clear other alerts until it is back.

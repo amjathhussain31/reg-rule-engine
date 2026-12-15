@@ -1,15 +1,15 @@
-# Alert rules (P9.3). UNRUN: needs the Prometheus exporter that is not built yet (the gateway serves JSON at /v1/metrics;
-# workers export nothing). Metric names below are the intended exported names: confirm them when the exporter lands.
+# Alert rules (P9.3). Metrics come from the gateway (`/metrics`) and the platform exporter
+# (`services/observability/exporter.py`); see prometheus.yml for the scrape jobs.
 groups:
   - name: regengine
     rules:
       - alert: RolloutHalted
-        expr: regengine_rollout_state{state=~"halted|rolled_back"} == 1
+        expr: regengine_rollouts_in_state{state=~"halted|rolled_back"} > 0
         for: 1m
         labels: {severity: page}
         annotations: {summary: "A rollout halted and rolled back; a human must decide", runbook: "rollout-halted"}
       - alert: RollbackUnverified
-        expr: regengine_rollout_rollback_unverified == 1
+        expr: regengine_rollouts_rollback_unverified > 0
         for: 0m
         labels: {severity: page}
         annotations: {summary: "Rollback not confirmed", runbook: "rollback-unverified"}
@@ -33,6 +33,11 @@ groups:
         for: 15m
         labels: {severity: ticket}
         annotations: {summary: "A case waited more than 24 h for a decision", runbook: "approval-queue-stale"}
+      - alert: ExporterDown
+        expr: up{job=~"exporter|gateway"} == 0 or regengine_exporter_up == 0
+        for: 2m
+        labels: {severity: ticket}
+        annotations: {summary: "A metrics source cannot be scraped or cannot read the database", runbook: "exporter-down"}
       - alert: BacktestGuardrailFlag
         expr: regengine_backtest_guardrail_flags > 0
         for: 0m

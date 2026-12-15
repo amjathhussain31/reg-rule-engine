@@ -109,7 +109,6 @@ def start_docker_stack() -> None:
         sys.exit("docker not found. Install Docker, or run the Docker-free variant: make demo-inline")
     if sh(["docker", "info"]).returncode != 0:
         sys.exit("the Docker daemon is not running. Start Docker Desktop (or the daemon), or use: make demo-inline")
-    os.environ.setdefault("GRAFANA_ADMIN_PASSWORD", "demo-only-change-me")
     say("start the stack: postgres+pgvector, temporal, opa, prometheus, grafana")
     r = sh(["docker", "compose", "up", "-d", "postgres", "temporal", "opa", "prometheus", "grafana"])
     if r.returncode != 0:
@@ -355,8 +354,7 @@ def urls(backend: str) -> None:
     line(f"API docs              : http://127.0.0.1:{API_PORT}/docs")
     if backend == "temporal":
         line("Temporal UI          : http://localhost:8233  (workflows case-demo-case, rollout-demo-case, rollback-demo-case)")
-        line(f"Grafana               : http://localhost:3000  (admin / {os.environ.get('GRAFANA_ADMIN_PASSWORD')}); "
-             "NOTE: no metrics exporter exists yet, dashboards are empty")
+        line("Grafana               : http://localhost:3000  (user admin, password = GRAFANA_ADMIN_PASSWORD from your .env)")
         line("Prometheus           : http://localhost:9090")
     line("demo tokens (paste into the console): " + ", ".join(f"{t} ({u[0]}: {'/'.join(u[1])})"
                                                            for t, u in TOKENS.items()))

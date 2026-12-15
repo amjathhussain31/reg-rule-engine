@@ -93,6 +93,18 @@ def create_app(cfg: GatewayConfig, labels: LabelStore, adapters: dict[str, Provi
             return _error(401, "unauthenticated", "invalid or missing service token")
         return {"metrics": tel.snapshot()}
 
+    @app.get("/metrics")
+    async def prometheus():
+        """Prometheus scrape: counts and states only, from a fixed label vocabulary (no ids, no text). Unauthenticated
+        on purpose so Prometheus holds no service token; the port is bound to localhost / the compose network."""
+        from fastapi.responses import PlainTextResponse
+
+        from services.observability.prom import from_snapshot, render
+        fams = from_snapshot(tel.snapshot())
+        fams.append(("regengine_gateway_circuit_open", "gauge", "1 when this model's circuit breaker is open",
+                     [({"model": m}, 1 if st == "open" else 0) for m, st in res.health().items()]))
+        return PlainTextResponse(render(fams), media_type="text/plain; version=0.0.4")
+
     @app.post("/v1/chat/completions")
     async def chat(request: Request,
                    authorization: str | None = Header(default=None),
