@@ -23,12 +23,16 @@ from services.contracts.models import AuditEvent, CaseInfo, RuleRef
 from services.contracts.protocols import GatewayClient
 from services.ingestion.html_or_pdf import parse_document
 from services.ingestion.status import Assessment, CircularStatus
+from services.registry.labels import Label
 from services.registry.models import normalize_ws
 from services.retrieval.hybrid import InMemoryIndex
 from services.rules.backtest import Backtester
 from services.rules.service import LocalRuleService
 
 AUTHOR_ACTOR = "agent:rule-author"
+
+
+MAX_AUTHOR_CANDIDATES = 5   # obligations tried for the one rule of a case
 
 
 class DocumentStore:
@@ -128,7 +132,11 @@ class CaseSteps:
         out = []
         for ob in obs:
             m = mapper.run(ob)
-            out.append(self.d.registry.put_mapping(case_id, m))
+            # No policy corpus and nothing cited: the mapper was shown no bank text, so the mapping holds only what the
+            # public circular said. Any corpus keeps the registry's INTERNAL default (fail closed); citing a policy
+            # still raises it to INTERNAL inside the registry.
+            public = not self.d.index_texts and not m.policy_clause_ids and not m.rule_ids
+            out.append(self.d.registry.put_mapping(case_id, m, Label.PUBLIC if public else Label.INTERNAL))
             self._audit(case_id, "mapping.created", m.id, actor="agent:mapper", role="agent", verdict=m.verdict)
         return out
 
@@ -147,16 +155,21 @@ class CaseSteps:
                 cands.append(((order[ob.automatable], ob.threshold is None, ob.clause_id), ob, m))
         if not cands:
             return None
-        # measurable first: fully automatable, then with a threshold (a monitorable limit), then clause order
-        _, ob, m = sorted(cands, key=lambda t: t[0])[0]
-        clause = self.d.registry.get_clause(ob.clause_id)
-        context = self._clause_family(ob.clause_id) or normalize_ws(clause.text)
-        circular_id = ob.clause_id.split("/", 1)[0]
-        res = RuleAuthor(self._for(self.d.author, case_id), LocalRuleService(registry=self.d.registry),
-                         effective_from=self.d.effective_from).run(ob, circular_id, m, True, clause_text=context)
-        if res.rule is None:
+        # measurable first: fully automatable, then with a threshold (a monitorable limit), then clause order.
+        # One rule per case, but a model may rightly answer "unsupported" (the DSL has no notification or
+        # process fields): try the next candidates, a few at most, instead of giving up on the first.
+        res = None
+        for _, ob, m in sorted(cands, key=lambda t: t[0])[:MAX_AUTHOR_CANDIDATES]:
+            clause = self.d.registry.get_clause(ob.clause_id)
+            context = self._clause_family(ob.clause_id) or normalize_ws(clause.text)
+            circular_id = ob.clause_id.split("/", 1)[0]
+            res = RuleAuthor(self._for(self.d.author, case_id), LocalRuleService(registry=self.d.registry),
+                             effective_from=self.d.effective_from).run(ob, circular_id, m, True, clause_text=context)
+            if res.rule is not None:
+                break
             self._audit(case_id, "stage.authoring_failed", f"obligation:{ob.id}", actor=AUTHOR_ACTOR, role="agent",
                         attempts_count=res.attempts)
+        if res is None or res.rule is None:
             return None
         ref = self.d.registry.put_rule_version(res.rule, case_id, AUTHOR_ACTOR)
         # mappings are immutable: a follow-up mapping links the obligation to the drafted rule (lineage, invariant 3)

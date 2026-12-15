@@ -1,6 +1,7 @@
 """CaseWorkflow: one per circular. Temporal owns durability and time; the agents run inside activities as small
 bounded loops (spec 7.2, D3). Workflow code is deterministic: no I/O, no clocks, no randomness. Activities are called
 by their catalogue names (contracts 27.5) and exchange IDs and hashes only (P6.1)."""
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -11,8 +12,17 @@ from temporalio.common import RetryPolicy
 with workflow.unsafe.imports_passed_through():
     from .models import TQ_AGENTS_GPU, TQ_AGENTS_LIGHT, TQ_BACKTEST, CaseInput, CaseResult, Decision
 
-AGENT_RETRY = RetryPolicy(maximum_attempts=3, initial_interval=timedelta(seconds=2), backoff_coefficient=2.0,
-                          non_retryable_error_types=["PolicyViolation", "SchemaFailure", "GroundingFailure"])
+# Model calls hit provider rate limits (Groq free tier: tokens per minute; the gateway reports a 429 as
+# `all_providers_failed`). 3 attempts over ~6 s never outlast a one-minute window, so agent activities back off
+# 15 s, 30 s, 60 s, then every 2 min, for up to 10 attempts. The gateway's response cache makes each retry resume
+# where the last one stopped instead of repeating finished calls. Policy/schema/grounding failures stay final.
+AGENT_RETRY = RetryPolicy(
+    maximum_attempts=10,
+    initial_interval=timedelta(seconds=15),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(minutes=2),
+    non_retryable_error_types=["PolicyViolation", "SchemaFailure", "GroundingFailure"],
+)
 FAST_RETRY = RetryPolicy(maximum_attempts=3, non_retryable_error_types=["SchemaFailure"])
 NO_RETRY = RetryPolicy(maximum_attempts=1)
 
@@ -24,24 +34,28 @@ class CaseWorkflow:
         self._stage = "Received"
         self._rule_hash: str | None = None
         self._decision: Decision | None = None
-        self._data: dict = {}     # ids and hashes only, served by the `status` query to the API and the console
+        self._data: dict = {}  # ids and hashes only, served by the `status` query to the API and the console
 
     async def _act(self, name: str, args: list, queue: str, minutes: int, retry: RetryPolicy):
-        return await workflow.execute_activity(name, args=args, task_queue=queue,
-                                               start_to_close_timeout=timedelta(minutes=minutes), retry_policy=retry)
+        return await workflow.execute_activity(
+            name, args=args, task_queue=queue, start_to_close_timeout=timedelta(minutes=minutes), retry_policy=retry
+        )
 
     @workflow.run
     async def run(self, inp: CaseInput) -> CaseResult:
         self._input = inp
         cid, case = inp.circular_id, inp.case_id
 
-        ing = await self._act("ingest_circular", [case, inp.requested_by, inp.source, cid], TQ_AGENTS_LIGHT, 5,
-                              FAST_RETRY)
+        ing = await self._act(
+            "ingest_circular", [case, inp.requested_by, inp.source, cid], TQ_AGENTS_LIGHT, 5, FAST_RETRY
+        )
         self._stage = "Ingested"
-        self._data.update(circular_id=cid, requested_by=inp.requested_by, circular_status=ing["status"],
-                          parent_ref=ing["parent_ref"])
-        app = await self._act("check_applicability", [case, cid, ing["status"], ing["parent_ref"]], TQ_AGENTS_GPU, 10,
-                              AGENT_RETRY)
+        self._data.update(
+            circular_id=cid, requested_by=inp.requested_by, circular_status=ing["status"], parent_ref=ing["parent_ref"]
+        )
+        app = await self._act(
+            "check_applicability", [case, cid, ing["status"], ing["parent_ref"]], TQ_AGENTS_GPU, 10, AGENT_RETRY
+        )
         self._data["applicability"] = app["verdict"]
         if app["verdict"] != "applies":
             self._stage = "NotApplicable" if app["verdict"] == "not_applies" else "NeedsHuman"
@@ -70,8 +84,13 @@ class CaseWorkflow:
         self._stage = "Validated"
         bt = await self._act("run_backtest", [case, ref], TQ_BACKTEST, 30, NO_RETRY)
         self._stage = "Backtested"
-        pk = await self._act("build_evidence_pack", [case, ref, bt["impact_id"], ex["critic"], ex["clarifications"]],
-                             TQ_AGENTS_LIGHT, 2, FAST_RETRY)
+        pk = await self._act(
+            "build_evidence_pack",
+            [case, ref, bt["impact_id"], ex["critic"], ex["clarifications"]],
+            TQ_AGENTS_LIGHT,
+            2,
+            FAST_RETRY,
+        )
         self._data.update(impact_id=bt["impact_id"], pack_id=pk["pack_id"], risk_tier=pk.get("risk_tier"))
 
         self._stage = "PendingApproval"
@@ -79,8 +98,15 @@ class CaseWorkflow:
         d = self._decision
         status = {"approve": "Approved", "reject": "Rejected", "changes": "ChangesRequested"}[d.decision]
         self._stage = status
-        return CaseResult(case_id=case, status=status, rule_hash=self._rule_hash, backtest=bt, approver=d.approver,
-                          pack_id=pk["pack_id"], impact_id=bt["impact_id"])
+        return CaseResult(
+            case_id=case,
+            status=status,
+            rule_hash=self._rule_hash,
+            backtest=bt,
+            approver=d.approver,
+            pack_id=pk["pack_id"],
+            impact_id=bt["impact_id"],
+        )
 
     @workflow.update
     async def decide(self, d: Decision) -> str:

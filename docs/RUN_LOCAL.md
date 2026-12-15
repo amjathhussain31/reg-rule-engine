@@ -81,6 +81,17 @@ Open (printed at the end):
 
 Stop: Ctrl-C, then `docker compose down` (add `-v` to delete the database and Temporal history).
 
+## Tests with the database (the ~290 tests that skip without Postgres)
+```bash
+make up            # postgres, temporal, opa, ... (Docker)
+make test-db       # fast suite + DB tests: 1121+ passed on the owner's laptop, 5 skipped
+```
+`make test-db` creates a separate database `regengine_test` on the compose Postgres and reads the password from the
+running container, so nothing secret is written anywhere. The tests create and drop schemas and run a backup/restore
+drill: never point `DATABASE_URL` at the database the application uses. To run pytest by hand, export
+`DATABASE_URL=postgresql+psycopg://regengine:<POSTGRES_PASSWORD>@localhost:5432/regengine_test` (and
+`REGENGINE_REQUIRE_DB=1` to make a skipped DB test fail instead).
+
 ## What the demo is and is not
 - **Real:** PDF ingestion of the RBI e-mandate sample, grounding checks, rule compiler, both rule evaluators, a pinned and hashed backtest, maker-checker through OPA, Ed25519 approval tokens bound to the rule hash, the staged rollout controller with monitors and verified rollback, the hash-chained audit log.
 - **Scripted:** the model answers (extraction, mapping, rule authoring, critic) are canned fixtures: deterministic, offline, no key. For live model runs see `python tools/agents_eval.py` (needs `LLM_API_KEY`).

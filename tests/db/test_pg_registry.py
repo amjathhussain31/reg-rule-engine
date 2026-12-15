@@ -17,6 +17,7 @@ from services.contracts.contract_tests.icd1 import (
 )
 from services.contracts.models import CaseInfo
 from services.registry.labels import Label
+from services.registry.models import Clause
 from services.registry.postgres import PostgresRegistry
 
 
@@ -251,3 +252,14 @@ def test_numbers_the_database_cannot_hold_are_schema_failures(reg, field, value)
     bad = Clause(id=f"{CIRCULAR_ID}/9", circular_id=CIRCULAR_ID, path=["9"], text="x", **{field: value})
     with pytest.raises(errors.SchemaFailure):
         reg.put_circular(c.model_copy(update={"clauses": [*c.clauses, bad]}))
+
+
+def test_reputting_the_same_circular_is_idempotent_whatever_the_database_collation(reg):
+    """Found by the first real run: clause ids that sort differently under en_US and under codepoint order made an
+    identical re-submission a false Conflict. The read order must be Python's sorted() order."""
+    ids = [f"{CIRCULAR_ID}/{n}" for n in ("preamble", "Z", "8(a)", "10", "1", "a-b", "A_b")]
+    cl = [Clause(id=i, circular_id=CIRCULAR_ID, path=[i.rsplit("/", 1)[1]], text="t " + i) for i in ids]
+    circ = make_circular().model_copy(update={"clauses": cl})
+    reg.put_circular(circ)
+    reg.put_circular(circ.model_copy(update={"clauses": list(reversed(cl))}))   # no Conflict
+    assert [c.id for c in reg.get_circular(CIRCULAR_ID).clauses] == sorted(ids)

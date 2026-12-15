@@ -19,6 +19,8 @@ app:           ## infrastructure + gateway + workers
 test-fast:     ## everything except the 100k-record differential and fuzz runs
 	$(PY) -m pytest -m "not slow" -q
 OPA ?= opa
+test-db:       ## fast suite WITH the database tests (compose Postgres must be up: make up); uses its own regengine_test DB
+	PY=$(PY) tools/test_db.sh
 opa-test:      ## Rego policy tests: make opa-test OPA=/path/to/opa
 	$(OPA) test policies/opa -v
 

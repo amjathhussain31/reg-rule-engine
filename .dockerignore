@@ -12,3 +12,4 @@
 **/*.key
 *.duckdb
 audit-logs
+.run

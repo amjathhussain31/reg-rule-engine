@@ -6,5 +6,5 @@ WORKDIR /app
 COPY requirements.lock pyproject.toml ./
 RUN pip install --no-cache-dir --require-hashes --no-deps -r requirements.lock
 COPY . .
-RUN pip install --no-cache-dir --no-deps . && useradd --no-create-home --uid 10001 app && chown -R app /app
+RUN pip install --no-cache-dir --no-deps . && mkdir -p /app/var/docs /app/var/snapshots && useradd --no-create-home --uid 10001 app && chown -R app /app
 USER app

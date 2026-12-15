@@ -230,7 +230,9 @@ class PostgresRegistry:
             return None
         clauses = [Clause(id=c[0], circular_id=circular_id, path=c[1], text=c[2], page=c[3], refers_to=c[4])
                    for c in cur.execute("SELECT clause_id, path, text, page, refers_to FROM clause "
-                                        "WHERE circular_id = %s ORDER BY clause_id", (circular_id,)).fetchall()]
+                                        "WHERE circular_id = %s ORDER BY clause_id COLLATE \"C\"",
+                                        (circular_id,)).fetchall()]   # codepoint order = Python's sorted(): an
+        # idempotent re-put compares equal under ANY database collation (en_US puts "preamble" before "Z")
         return Circular(id=row[0], source_url=row[1], content_hash=row[2], title=row[3], issued=row[4],
                         effective_from=row[5], supersedes=row[6], clauses=clauses,
                         label=self._label_of(cur, f"circular:{circular_id}"))

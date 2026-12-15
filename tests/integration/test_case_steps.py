@@ -85,3 +85,40 @@ def test_document_store_refuses_paths_outside_its_root(steps):
     for bad in ("../CLAUDE.md", "/etc/passwd", "rbi/../../CLAUDE.md", "rbi/missing.pdf"):
         with pytest.raises((errors.SchemaFailure, errors.NotFound)):
             s.d.documents.get(bad)
+
+
+def _mapped(steps):
+    s, reg, *_ = steps
+    s.ingest("case-1", "maker", "rbi/emandate-framework-2026.pdf", "RBI-EMANDATE-2026")
+    ex = s.extract_obligations("case-1", "RBI-EMANDATE-2026")
+    return s, reg, s.map_policies("case-1", ex["obligation_ids"])
+
+
+def test_mapping_without_any_policy_corpus_is_public_so_a_public_only_model_can_author_the_rule(steps):
+    """Found by the first real-model run: every mapping was INTERNAL, so the gateway refused the rule author."""
+    from services.registry.labels import Label
+    s, reg, maps = _mapped(steps)
+    assert maps and all(reg.label_of(m) == Label.PUBLIC for m in maps)
+
+
+def test_mapping_stays_internal_as_soon_as_a_policy_corpus_exists(steps):
+    from services.registry.labels import Label
+    s, reg, *_ = steps
+    s.d.index_texts["policy:POL-1/1"] = "bank policy text"      # the mapper may now have been shown bank text
+    s, reg, maps = _mapped(steps)
+    assert maps and all(reg.label_of(m) == Label.INTERNAL for m in maps)
+
+
+def test_an_unsupported_first_candidate_does_not_end_the_case_the_next_one_is_tried(steps):
+    """Found by the first real-model run: the model rightly said 'unsupported' for a notification duty and the case
+    ended with no rule, although a later obligation (the AFA limit) was expressible."""
+    s, reg, audit, author, critic = steps
+    answers = iter([{"unsupported": "the DSL has no notification field"}])
+    author.answers["rule_authoring"] = lambda msgs: next(answers, GOOD_8A_RULE)
+    ing = s.ingest("case-1", "maker", "rbi/emandate-framework-2026.pdf", "RBI-EMANDATE-2026")
+    ex = s.extract_obligations("case-1", "RBI-EMANDATE-2026")
+    ref = s.author_rule("case-1", s.map_policies("case-1", ex["obligation_ids"]), ing["draftable"])
+    assert ref is not None
+    assert len([c for c in author.calls if c["task"] == "rule_authoring"]) >= 2
+    failed = [e for e in audit.events if e.action == "stage.authoring_failed"]
+    assert len(failed) == 1
