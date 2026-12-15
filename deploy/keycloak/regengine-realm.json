@@ -7,6 +7,13 @@
   "bruteForceProtected": true,
   "passwordPolicy": "length(14) and notUsername",
   "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "otpPolicyInitialCounter": 0,
+  "otpPolicyCodeReusable": false,
+  "otpSupportedApplications": ["totpAppGoogleName", "totpAppMicrosoftAuthenticatorName", "totpAppFreeOTPName"],
   "roles": {
     "realm": [
       {"name": "analyst", "description": "submits circulars, reads cases and obligations"},

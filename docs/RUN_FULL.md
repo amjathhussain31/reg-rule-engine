@@ -46,11 +46,21 @@ every run (data labels only go up, so an id reused after a labelling change stay
 Each step says what you should see. **[T]** = checked from a terminal on 2026-12-15 (see the report at the end);
 **[B]** = needs a browser.
 
-1. **First sign-in and authenticator setup [B].** Open http://localhost:8000/, press "Sign in with Keycloak", sign in as
-   `approver1` with `KC_APPROVER1_PASSWORD`. Keycloak asks you to configure an authenticator: scan the QR code with
-   your app, type the 6-digit code. Do the same once for `approver2` (use a private window or sign out first). The API
-   accepts the approver role only for tokens that show a one-time code (`amr` contains `otp`): without the code you can
-   read but not approve. The requester needs no code.
+1. **First sign-in and authenticator setup [B].** The spec requires MFA for the approver role (Master Context: "MFA is
+   required for the Approver role"), so approvers keep it; the requester signs in with a password only. Open
+   **http://localhost:8000/** (use `localhost`, not `127.0.0.1`: the login only allows that address), press "Sign in
+   with Keycloak" and sign in as `approver1` with `KC_APPROVER1_PASSWORD`. Keycloak shows "Mobile Authenticator
+   Setup":
+   1. On your phone open Google Authenticator (or Microsoft Authenticator, FreeOTP), tap **+** -> **Scan a QR code**
+      and scan the code on the screen. No camera: click "Unable to scan?" and type the key by hand (time-based, 6 digits).
+   2. Type the 6-digit code the app shows into "One-time code", give the device any name ("my phone"), press Submit.
+   3. You are back in the console. Next time Keycloak asks for the password, then for the current 6-digit code.
+   Do the same for `approver2`; each approver account gets its own entry in the app. The API accepts the approver
+   role only for tokens that show a one-time code (`amr` contains `otp`): without it you can read but not approve.
+   If a user's app entry is lost: `docker compose --profile app run --rm keycloak-users python tools/keycloak_users.py --reset`
+   recreates the three users (passwords from `.env`) and they enrol again.
+   **Production setting:** MFA stays mandatory for approvers; use a hardware key or an organisation-managed TOTP policy
+   (Keycloak admin -> Authentication -> Policies -> OTP Policy) and do not make it optional for any role that can approve.
 2. **Submit the circular as the requester [B].** Sign in as `requester`. In "Submit a circular" enter circular id
    `emandate-2026-a` and case id `case-a`, choose `samples/rbi/emandate-framework-2026.pdf`, press Submit. You should see
    "Submitted: case case-a is Received". (Terminal alternative with `AUTH=dev`:
@@ -101,6 +111,7 @@ Drools (skipped), per-service database roles, high availability, and email/pager
 |---|---|
 | `docker` crashes with "bus error" / Docker Desktop says "Disk full" | the Windows `C:` drive is full. Free space, restart Docker Desktop, `make run` again |
 | `make run` stops at "settings" | it names the missing variable: add it to `.env` |
+| Authenticator page says "internal server error" (`/ by zero` in the Keycloak log) | the realm's OTP policy was incomplete (digits/period 0): `make run` now repairs it; or run `keycloak_users.py --reset` as above |
 | Console says 401 / approvals refused | approver token has no one-time code: finish the authenticator setup (step 1), sign out and in |
 | "approval token is expired or not yet valid" | the WSL clock stepped backwards: `wsl --shutdown`, then on Windows `w32tm /resync` |
 | Case stays in `ObligationsExtracted` / fails after ~14 min | model quota (Groq 100 requests/day): `MODELS=scripted` or wait |

@@ -20,6 +20,13 @@ import urllib.request
 BASE = os.environ.get("KEYCLOAK_URL", "http://keycloak:8080")
 REALM = "regengine"
 CONSOLE_URLS = os.environ.get("CONSOLE_URLS", "http://localhost:8000,http://localhost:5173").split(",")
+# The TOTP policy must be complete: a realm imported with only `otpPolicyType` gets digits 0 and period 0, and the
+# "configure authenticator" page then fails with "/ by zero" (found 2026-12-15). The realm file carries the same values;
+# this repeats them because `--import-realm` skips a realm that already exists.
+OTP_POLICY = {"otpPolicyType": "totp", "otpPolicyAlgorithm": "HmacSHA1", "otpPolicyDigits": 6, "otpPolicyPeriod": 30,
+              "otpPolicyLookAheadWindow": 1, "otpPolicyInitialCounter": 0, "otpPolicyCodeReusable": False,
+              "otpSupportedApplications": ["totpAppGoogleName", "totpAppMicrosoftAuthenticatorName",
+                                           "totpAppFreeOTPName"]}
 USERS = [  # username, env var of its password, group
     ("requester", "KC_REQUESTER_PASSWORD", "analysts"),
     ("approver1", "KC_APPROVER1_PASSWORD", "approvers"),
@@ -98,10 +105,19 @@ def main() -> int:
 
     ensure_amr(t, c)
 
+    code, realm, _ = call("GET", f"/admin/realms/{REALM}", t)
+    if code == 200 and any(realm.get(k) != v for k, v in OTP_POLICY.items()):
+        print("OTP policy repaired:", call("PUT", f"/admin/realms/{REALM}", t, {**realm, **OTP_POLICY})[0])
+    else:
+        print("OTP policy ok (6 digits, 30 s, SHA-1)")
+
     _, groups, _ = call("GET", f"/admin/realms/{REALM}/groups", t)
     gid = {g["name"]: g["id"] for g in groups}
     for name, var, group in USERS:
         code, found, _ = call("GET", f"/admin/realms/{REALM}/users?username={name}&exact=true", t)
+        if found and "--reset" in sys.argv:       # drop the user (and any half-finished authenticator) and recreate
+            call("DELETE", f"/admin/realms/{REALM}/users/{found[0]['id']}", t)
+            found = []
         if found:
             uid = found[0]["id"]
             state = "exists"
