@@ -128,9 +128,14 @@ class ApprovalService:
 class TokenVerifier:
     """Deployment zone only. Holds the PUBLIC key and the used-nonce set (single use)."""
 
-    def __init__(self, public_key: Ed25519PublicKey):
+    def __init__(self, public_key: Ed25519PublicKey, leeway: timedelta = timedelta(seconds=10)):
+        """`leeway`: clock skew tolerated on the NOT-BEFORE bound only. The approval service and the deployment zone are
+        separate processes (soon separate hosts) and a WSL2 laptop clock was measured stepping back by up to 6 s, so a
+        token minted a moment ago must not look "not yet valid". Expiry is strict; signature, hash, engine and
+        single use are unaffected."""
         self._pub = public_key
         self._used: set[str] = set()
+        self.leeway = leeway
 
     def verify(self, token: ApprovalToken, expected_rule_hash: str, engine: str, now: datetime, *,
                consume: bool = True) -> ApprovalClaims:
@@ -145,7 +150,7 @@ class TokenVerifier:
             raise errors.PolicyViolation("approval token is bound to a different rule hash")
         if engine not in claims.target_engines:
             raise errors.PolicyViolation("approval token does not cover this engine")
-        if not claims.issued_at <= now < claims.expires_at:
+        if not claims.issued_at - self.leeway <= now < claims.expires_at:
             raise errors.PolicyViolation("approval token is expired or not yet valid")
         if claims.nonce in self._used:
             raise errors.PolicyViolation("approval token was already used")

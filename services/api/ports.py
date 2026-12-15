@@ -160,7 +160,8 @@ class TemporalPort:
                     raise errors.NotFound(f"case {case_id}") from None
                 raise
         st = self._run(go())
-        return {**st, "stage": st["stage"]}
+        # the workflow keeps the circular status as `circular_status`; every other port and the API say `status`
+        return {**st, "stage": st["stage"], "status": st.get("status", st.get("circular_status"))}
 
     def list(self):
         async def go():

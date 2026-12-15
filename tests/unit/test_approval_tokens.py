@@ -77,3 +77,18 @@ def test_verifier_refuses_other_hash_engine_expired_tampered_and_foreign_keys():
     other = TokenVerifier(Ed25519PrivateKey.generate().public_key())
     with pytest.raises(errors.PolicyViolation, match="signed"):
         other.verify(tok, H, "sandbox", later)
+
+
+def test_clock_skew_on_the_not_before_bound_is_tolerated_but_expiry_stays_strict():
+    """Found by the first laptop run: a WSL2 wall clock stepping back up to 6 s made a fresh token look 'not yet
+    valid' (a 1-in-4 flake of the demo). Separate zones on separate hosts need the same tolerance."""
+    svc, vault, ver = rig()
+    tok = vault.redeem(svc.issue("case-1", REF, approve(), P("checker")))
+    ver.verify(tok, H, "sandbox", NOW - timedelta(seconds=6), consume=False)           # skewed back 6 s: accepted
+    with pytest.raises(errors.PolicyViolation, match="not yet valid"):
+        ver.verify(tok, H, "sandbox", NOW - timedelta(seconds=60), consume=False)       # a minute early: refused
+    with pytest.raises(errors.PolicyViolation, match="expired"):
+        ver.verify(tok, H, "sandbox", NOW + timedelta(hours=24), consume=False)         # expiry has no leeway
+    strict = TokenVerifier(ver._pub, leeway=timedelta(0))
+    with pytest.raises(errors.PolicyViolation, match="not yet valid"):
+        strict.verify(tok, H, "sandbox", NOW - timedelta(seconds=1), consume=False)

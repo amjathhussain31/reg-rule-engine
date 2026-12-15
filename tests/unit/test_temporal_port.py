@@ -94,3 +94,11 @@ def test_decide_sends_the_update_and_maps_workflow_refusals_to_contract_errors(p
     f.reject = "a decision has already been recorded"
     with pytest.raises(errors.Conflict):
         p.decide("c1", "checker", "approve", H, "")
+
+
+def test_status_exposes_the_circular_status_the_workflow_keeps_as_circular_status(port):
+    """Found by the first Docker demo: the API showed `status: None` under Temporal (InlinePort said live)."""
+    p, f = port
+    f.state["case-c9"] = {"stage": "NoRuleDrafted", "rule_hash": None, "circular_status": "subsumed"}
+    assert p.status("c9")["status"] == "subsumed"
+    assert p.status("c9")["circular_status"] == "subsumed"
