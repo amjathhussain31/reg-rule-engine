@@ -208,3 +208,37 @@ def test_rollback_removes_every_pointer_of_a_buried_version():
     assert not r.ad.holds(r.r2)
     r.ad.deactivate(r3)
     assert r.ad.current("R-1") == (r.v1, "live")
+
+
+def _check(alerts, records, expected="0.0526", z=None):
+    kw = {} if z is None else {"z": z}
+    return monitor.check(alerts=alerts, records=records, expected_rate=Decimal(expected), tolerance=Decimal("0.25"),
+                         adapter_ok=True, **kw)
+
+
+def test_monitor_does_not_halt_on_sampling_noise_in_a_small_canary():
+    """The false halt found by the first walkthrough: 20 alerts in 222 records (0.0901) against 0.0526 is 2.5 standard
+    errors out: inside the widened band, but outside the plain 25 % band (0.0395-0.0658)."""
+    assert _check(20, 222)["healthy"]
+    assert not _check(20, 222, z=Decimal(0))["healthy"]          # without the allowance, the old behaviour
+
+
+def test_monitor_still_halts_on_real_drift_at_any_sample_size():
+    for n in (200, 222, 600, 5000):
+        v = _check(int(n * 0.39), n)                              # the spike: 39 % against 5.3 %
+        assert not v["healthy"] and "outside" in v["breaches"][0], n
+        assert not _check(0, n)["healthy"] or n < 200            # a rule that went silent is a breach too
+
+
+def test_with_many_records_the_plain_25_percent_band_rules():
+    lo, hi = monitor.band(Decimal("0.0526"), Decimal("0.25"), 1_000_000)
+    assert (lo, hi) == (Decimal("0.03945"), Decimal("0.065750"))     # exactly 0.0526 * 0.75 and * 1.25
+    assert not _check(7000, 100_000)["healthy"]                   # 7 % at n = 100,000: a 33 % rise is caught
+    lo2, hi2 = monitor.band(Decimal("0.0526"), Decimal("0.25"), 222)
+    assert lo2 < lo and hi2 > hi                                  # a small sample widens the band, never narrows it
+
+
+def test_monitor_tolerates_the_feeds_real_rate_over_a_large_canary():
+    """Second false halt of the walkthrough: canary-50 saw 188 alerts in 2,788 records (0.0674) against an expected
+    0.0526; the feed's honest rate is about 0.057 and the band was 0.0658 wide at z = 3."""
+    assert _check(188, 2788)["healthy"]
