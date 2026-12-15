@@ -81,11 +81,53 @@ function DevTokenLogin({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Queue({ open }: { open: (id: string) => void }) {
-  const s = useLoad(() => api.cases(), []);
+function toBase64(buf: ArrayBuffer): string {
+  let bin = "";
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function Submit({ done }: { done: () => void }) {
+  const [circular, setCircular] = useState("");
+  const [caseId, setCaseId] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [key] = useState(newKey);
+  const go = async () => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const r = await api.submit(circular.trim(), caseId.trim(), toBase64(await file.arrayBuffer()), key + circular + caseId);
+      setMsg({ ok: true, text: `Submitted: case ${r.case_id} is ${r.status}. The pipeline takes a few minutes with real models.` });
+      done();
+    } catch (e) { setMsg({ ok: false, text: (e as Error).message }); }
+    setBusy(false);
+  };
   return (
     <div className="card">
-      <h2>Review queue</h2>
+      <h3>Submit a circular (analyst)</h3>
+      <p>
+        <input aria-label="Circular id" placeholder="circular id, e.g. emandate-2026" value={circular} onChange={(e) => setCircular(e.target.value)} />{" "}
+        <input aria-label="Case id" placeholder="case id, e.g. case-1" value={caseId} onChange={(e) => setCaseId(e.target.value)} />{" "}
+        <input aria-label="Circular file" type="file" accept=".pdf,.txt,.html" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />{" "}
+        <button className="primary" disabled={busy || !file || !circular.trim() || !caseId.trim()} onClick={go}>Submit</button>
+      </p>
+      {msg && <p role="status" className={msg.ok ? "ok" : "err"}>{msg.text}</p>}
+      <p className="muted">Use a new circular id for every run: ids are content addresses and data labels only go up.</p>
+    </div>
+  );
+}
+
+function Queue({ open }: { open: (id: string) => void }) {
+  const [rev, setRev] = useState(0);
+  const s = useLoad(() => api.cases(), [rev]);
+  return (
+    <>
+    <Submit done={() => setRev((r) => r + 1)} />
+    <div className="card">
+      <h2>Review queue <button onClick={() => setRev((r) => r + 1)}>Refresh</button></h2>
       <Show s={s}>{(d) => (
         <table>
           <thead><tr><th>Case</th><th>Circular</th><th>Stage</th><th>Risk tier</th><th /></tr></thead>
@@ -99,6 +141,7 @@ function Queue({ open }: { open: (id: string) => void }) {
         </table>)}
       </Show>
     </div>
+    </>
   );
 }
 
@@ -249,6 +292,31 @@ function Decision({ id, info, onDone }: { id: string; info: Json; onDone: () => 
       {!enabled && <p className="muted">This case is {info.stage}; it is not awaiting a decision.</p>}
       {msg && <p role="status" className={msg.ok ? "ok" : "err"}>{msg.text}</p>}
       <p className="muted">The server refuses a decision from the requester or the author, and on a different rule hash.</p>
+      {info.stage === "Approved" && <Release id={id} info={info} />}
+    </div>
+  );
+}
+
+/** After the first approval: canary and live authority need further distinct approvers (OPA risk tier), then start. */
+function Release({ id, info }: { id: string; info: Json }) {
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [key] = useState(newKey);
+  const run = async (label: string, f: () => Promise<Json>) => {
+    try {
+      const r = await f();
+      setMsg({ ok: true, text: `${label}: done${r.required_approvals ? ` (distinct approvers required: ${r.required_approvals})` : ""}` });
+    } catch (e) { setMsg({ ok: false, text: `${label}: ${(e as Error).message}` }); }
+  };
+  return (
+    <div>
+      <h4>Release</h4>
+      <p className="muted">Canary and live need the required number of DISTINCT approvers (never the requester or author). A second approver presses these:</p>
+      <p>
+        <button onClick={() => run("Canary authority", () => api.stageApproval(id, info.rule, "canary", key + "c"))}>Grant canary authority</button>{" "}
+        <button onClick={() => run("Live authority", () => api.stageApproval(id, info.rule, "live", key + "l"))}>Grant live authority</button>{" "}
+        <button className="primary" onClick={() => run("Start rollout", () => api.startRollout(id, key + "s"))}>Start rollout</button>
+      </p>
+      {msg && <p role="status" className={msg.ok ? "ok" : "err"}>{msg.text}</p>}
     </div>
   );
 }
@@ -267,7 +335,7 @@ function Rollout({ id }: { id: string }) {
         <p>State <b data-testid="rollout-state">{r.state}</b> · stage {r.stage} · history: {r.history.join(" → ") || "-"}</p>
         {r.breaches.length > 0 && <p className="err">Breaches: {r.breaches.join("; ")}</p>}
         <button className="danger" onClick={() => act("halt")} disabled={!["running"].includes(r.state)}>Halt</button>{" "}
-        <button className="danger" onClick={() => act("rollback")} disabled={!["running"].includes(r.state)}>Roll back</button>{" "}
+        <button className="danger" onClick={() => act("rollback")} disabled={!["running", "completed"].includes(r.state)}>Roll back</button>{" "}
         <button onClick={() => act("resume")} disabled={!["halted", "rolled_back"].includes(r.state)}>Resume (restarts from shadow)</button>{" "}
         <button onClick={() => act("abandon")} disabled={!["halted", "rolled_back"].includes(r.state)}>Abandon</button>
         {msg && <p className="err" role="alert">{msg}</p>}

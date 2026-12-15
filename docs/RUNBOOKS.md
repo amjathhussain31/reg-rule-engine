@@ -58,14 +58,13 @@ port can start workflows, send signals (`halt`, `resume`) and poll task queues. 
    do not give operators' shells signal rights in the same namespace. A signed `resume` that the workflow verifies is
    still open work (listed in `docs/PROGRESS.md`).
 
-### Splitting the workers (what the one-process demo hides)
-`tools/demo_local.py` runs the API, the case workflow, the governance and monitor workers and the deployment worker in
-ONE Python process so that they share three in-memory objects: the token vault, the used-token set and the set of
-distinct approvers per rule hash. Before splitting them across machines, replace each with a shared store:
-- token vault -> a service or table that only the governance service writes and only the deployment zone reads;
-- used-token (nonce) set -> a table with a unique key on the nonce, written by the deployment zone;
-- approvers per rule hash -> read from the approval records in the registry instead of memory.
-Until then do not run more than one deployment worker, and do not run the governance activities away from the API.
+### Splitting the workers
+`tools/demo_local.py` still runs everything in ONE process with in-memory stores. The compose app (`make run`) is already
+split (ADR 0005): the token vault, the used-nonce set, the approvers and the acknowledged flags are Postgres tables
+(migration 0009), the signing key is mounted only into the process that serves the API, and the deployment worker gets
+the public key only. More than one deployment worker is safe (the nonce INSERT is the atomic consume). Still open:
+one database login for every service (no per-service role), and the API process that STARTED a rollout holds the spec
+needed to roll back a COMPLETED rollout in memory (a halted or running rollout does not need it).
 
 ## exporter-down
 **Meaning:** Prometheus cannot scrape the gateway or the platform exporter, or the exporter cannot read Postgres. While

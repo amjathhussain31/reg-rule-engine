@@ -41,6 +41,12 @@ export const api = {
   decide: (id: string, rule: Json, decision: string, comment: string, key: string) =>
     call("POST", `/rules/${rule.rule_id}/versions/${rule.version}/decision`,
       { case_id: id, decision, rule_hash: rule.rule_hash, comment }, key),
+  submit: (circularId: string, caseId: string, contentB64: string, key: string) =>
+    call("POST", "/circulars", { circular_id: circularId, case_id: caseId, content_b64: contentB64 }, key),
+  stageApproval: (id: string, rule: Json, stage: "canary" | "live", key: string) =>
+    call("POST", `/rules/${rule.rule_id}/versions/${rule.version}/stage-approval`,
+      { case_id: id, stage, rule_hash: rule.rule_hash }, key),
+  startRollout: (id: string, key: string) => call("POST", `/cases/${id}/rollout`, undefined, key),
   rollout: (id: string) => call("GET", `/cases/${id}/rollout`),
   rolloutAction: (id: string, action: string, key: string) => call("POST", `/cases/${id}/rollout/${action}`, undefined, key),
   audit: (id: string) => call("GET", `/audit?case_id=${encodeURIComponent(id)}`),

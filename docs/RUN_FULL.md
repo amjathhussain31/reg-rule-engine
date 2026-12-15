@@ -1,0 +1,109 @@
+# Run the whole application
+
+What this runs: the API and console, the model gateway, the case workers, the deployment zone (with the traffic feed),
+the governance and monitor workers, Temporal, OPA, Postgres, Keycloak, Prometheus, Grafana and the metrics exporter.
+For the small one-command demo see `docs/RUN_LOCAL.md`; this guide is the full application with real logins.
+
+## Prerequisites (once)
+- Windows + WSL2 Ubuntu, Docker Desktop with WSL integration. **Keep several GB free on the Windows `C:` drive**: when it
+  is full Docker Desktop stops (it has done so twice) and `docker` crashes with a bus error.
+- Python 3.12 venv in the repo (`.venv`, see `docs/RUN_LOCAL.md`) and OPA 1.23.1 in `~/.local/bin` for the tests.
+- Node 22 in WSL (only to build the console once): `which node` must print `/usr/bin/node`, not a `/mnt/c/...` path.
+- Your git-ignored `.env` in the repo root with these NAMES set (values are yours; nothing here prints them):
+  `POSTGRES_PASSWORD` (optional, has a dev default), `GRAFANA_ADMIN_PASSWORD` (required, no default),
+  `KEYCLOAK_ADMIN_PASSWORD` (optional, dev default), `KC_REQUESTER_PASSWORD`, `KC_APPROVER1_PASSWORD`,
+  `KC_APPROVER2_PASSWORD` (14+ characters each), and `LLM_API_KEY` for real models.
+- An authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Aegis, ...) for the approvers.
+
+## Start and stop
+```
+make run                       # real models (Groq), Keycloak login        (about 2 minutes when images exist)
+make run MODELS=scripted       # fixed model answers instead of a model: demo only, no quota used
+make run AUTH=dev              # bearer tokens for terminal tools (tools/run_case.py, tools/run_rollout.py)
+make stop                      # stops every container; data (Postgres, Keycloak, Temporal) is kept
+```
+`make run` checks Docker and your settings (names only), builds the console if needed, generates the local keys under
+`.run/` (git-ignored), builds the image, starts everything, waits for each service and creates the three Keycloak users.
+It is safe to run again. To wipe all data: `docker compose --profile app --profile scripted down -v` (deletes cases,
+audit log, users: only when you want a clean slate).
+
+**Real models and the free tier:** Groq's free tier allows 100 requests per day on the strong model. One e-mandate
+circular needs roughly 20-30 requests now (the mapper makes no call when no policy matched). If the limit is used up,
+cases retry for ~14 minutes and then fail; use `MODELS=scripted` or wait for the daily reset. Use a NEW circular id for
+every run (data labels only go up, so an id reused after a labelling change stays stale).
+
+## Where things are
+| What | Where | Sign in |
+|---|---|---|
+| Console (approval UI) | http://localhost:8000/ | Keycloak: `requester`, `approver1`, `approver2` |
+| Temporal UI | http://localhost:8233 | none (local) |
+| Grafana | http://localhost:3000, dashboard "Rule engine: overview" | `admin` / your `GRAFANA_ADMIN_PASSWORD` |
+| Prometheus | http://localhost:9090 (Alerts tab) | none |
+| Keycloak admin | http://localhost:8080 | `admin` / your `KEYCLOAK_ADMIN_PASSWORD` |
+| Gateway metrics, exporter | http://localhost:8001/metrics (exporter is internal, scraped by Prometheus) | none |
+
+## Walkthrough
+Each step says what you should see. **[T]** = checked from a terminal on 2026-12-15 (see the report at the end);
+**[B]** = needs a browser.
+
+1. **First sign-in and authenticator setup [B].** Open http://localhost:8000/, press "Sign in with Keycloak", sign in as
+   `approver1` with `KC_APPROVER1_PASSWORD`. Keycloak asks you to configure an authenticator: scan the QR code with
+   your app, type the 6-digit code. Do the same once for `approver2` (use a private window or sign out first). The API
+   accepts the approver role only for tokens that show a one-time code (`amr` contains `otp`): without the code you can
+   read but not approve. The requester needs no code.
+2. **Submit the circular as the requester [B].** Sign in as `requester`. In "Submit a circular" enter circular id
+   `emandate-2026-a` and case id `case-a`, choose `samples/rbi/emandate-framework-2026.pdf`, press Submit. You should see
+   "Submitted: case case-a is Received". (Terminal alternative with `AUTH=dev`:
+   `python tools/run_case.py samples/rbi/emandate-framework-2026.pdf --case case-a --circular emandate-2026-a`. [T])
+3. **Watch the case in Temporal [B].** http://localhost:8233 -> workflow `case-case-a`: its history shows ingestion,
+   applicability, extraction, mapping, authoring, validation, backtest, pack. With real models this takes a few minutes
+   (about 3 on a good day); with `MODELS=scripted` about 3 seconds. [T]
+4. **Review the case as `approver1` [B].** Refresh the queue; open `case-a` once it is `PendingApproval`. Tabs:
+   Evidence (pack, risk tier, guardrail flags), Lineage (clause -> obligation -> rule), Impact (backtest: fires out of
+   records, pinned to rule hash, snapshot hash, engine version), Diff, Obligations (each with its verbatim source
+   span), Decision, Rollout, Audit (chain verified). Read at least the obligations and the impact. With real models the
+   drafted rule can miss an exception (the 8(b) higher limit): that is what the human review is for.
+5. **Approve as approver 1, see the requester refused [B][T].** As `requester` open Decision and press Approve: the
+   server answers 403 (maker-checker: requester cannot decide their own case). Sign in as `approver1`, Decision ->
+   Approve. The case becomes `Approved`; the console shows only a token REFERENCE, never a signed token.
+6. **Second approver grants canary and live [B][T].** Sign in as `approver2`, open the case, Decision -> Release:
+   "Grant canary authority", then "Grant live authority". The high-risk tier needs 2 distinct approvers; a message tells
+   you the number. If `approver1` presses these, it fails ("needs 2 distinct approvers, has 1").
+7. **Start the rollout and watch the stages [B][T].** Still as `approver2`: "Start rollout". Rollout tab: state
+   running, stage shadow -> canary-1 -> canary-10 -> canary-50 -> live. Each stage dwells 30 seconds (`ROLLOUT_PLAN=local`;
+   `ROLLOUT_PLAN=spec` is the production plan: 24 h shadow, 6/12/24 h canaries). Temporal: workflow `rollout-case-a`.
+   Grafana: audit events grow, `Rollouts halted` stays 0, gateway panels move when models are called.
+8. **See the monitor halt a bad canary by itself [T].** Start a second case, then while its rollout is in canary-10 run
+   `make feed-spike` (synthetic traffic drifts). Within ~20 seconds the Rollout tab shows halted/rolled_back with
+   `alert rate 0.7261 outside [0.0395, 0.0658]`; Prometheus Alerts shows `RolloutHalted` firing; Grafana
+   "Rollouts halted or rolled back" turns red. Nothing resumes by itself; only an approver can press Resume.
+   Terminal version (`AUTH=dev`): `PYTHONPATH=. python tools/run_rollout.py <case> --spike-at canary-10`.
+   `make feed-normal` restores normal traffic.
+9. **Roll back a live rule by hand [B].** After a rollout completes, Rollout tab -> "Roll back" (approver). A verified
+   rollback workflow runs (`rollback-case-a` in Temporal) and the audit tab shows `deploy.rolled_back`. Limit: this needs
+   the API process that started the rollout (it keeps the spec in memory); after an API restart only halt/resume work.
+10. **Upload the UPI Lite circular and see it superseded [T].** As `requester`, circular id `upilite-2026-a`, case id
+    `case-b`, file `samples/rbi/upi-lite-offline-amendment-2024.pdf`. The case ends `NotApplicable`
+    with status `subsumed`, parent `CO.DPSS.POLC.No.S1264/02-14-003/2021-2022`, no obligations and no rule, decided by
+    rules with no model call.
+11. **Audit and metrics [B][T].** Audit tab of any case: every step, `chain verified`. Grafana: "Audit chain" VERIFIED.
+
+## What the walkthrough proves, and what it does not
+Proven by the steps: lineage and grounding, maker-checker, approval bound to the rule hash, two distinct approvers for
+canary/live, signed tokens verified in a separate deployment process that holds only the public key, monitor-driven halt
+and verified rollback, nothing resumes without a human, audit chain, metrics and alerts.
+Not covered: the production rollout plan (`ROLLOUT_PLAN=spec` is untried), a real bank engine (the sandbox engine is the
+target in release 1), real policies (none supplied: mapping finds no policy and says GAP), object storage (skipped),
+Drools (skipped), per-service database roles, high availability, and email/pager delivery of alerts.
+
+## Troubleshooting
+| Symptom | Cause and fix |
+|---|---|
+| `docker` crashes with "bus error" / Docker Desktop says "Disk full" | the Windows `C:` drive is full. Free space, restart Docker Desktop, `make run` again |
+| `make run` stops at "settings" | it names the missing variable: add it to `.env` |
+| Console says 401 / approvals refused | approver token has no one-time code: finish the authenticator setup (step 1), sign out and in |
+| "approval token is expired or not yet valid" | the WSL clock stepped backwards: `wsl --shutdown`, then on Windows `w32tm /resync` |
+| Case stays in `ObligationsExtracted` / fails after ~14 min | model quota (Groq 100 requests/day): `MODELS=scripted` or wait |
+| Case says `NoRuleDrafted` | the model judged the top obligations not expressible as a rule; use a new circular id and rerun |
+| Console shows an old page | `make console` then reload (the API serves `console/dist`) |
+| Something odd after a rebuild | `make stop && make run` |
