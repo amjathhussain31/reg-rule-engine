@@ -27,6 +27,9 @@ class InMemoryAuditLog:
     def verify(self, expected_head: str | None = None) -> VerifyReport:
         return verify_rows(self._rows, expected_head)
 
+    def recent(self, case_id: str | None = None, limit: int = 500) -> list[AuditEvent]:
+        return [e for e in self.events if case_id is None or e.case_id == case_id][-max(1, min(int(limit), 500)):]
+
     @property
     def events(self) -> list[AuditEvent]:
         """A copy: callers cannot edit or clear the log."""

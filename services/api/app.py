@@ -25,6 +25,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 from .auth import Principal, StaticTokens  # noqa: E402  (Principal re-exported for callers)
+from .grants import MemoryGrants  # noqa: E402
 
 
 def _digest(body) -> str:
@@ -41,7 +42,7 @@ _STATUS = {errors.NotFound: 404, errors.Conflict: 409, errors.PolicyViolation: 4
 def create_app(*, port, registry, audit, upload_root: Path, gates,
                users: dict[str, tuple[str, list[str]]] | None = None,
                authenticate=None, approvals=None, rollouts=None, rollout_plan=None,
-               console_dir: Path | None = None) -> FastAPI:
+               console_dir: Path | None = None, grant_store=None) -> FastAPI:
     """`authenticate`: bearer -> Principal | None (P7.2: `OidcAuthenticator` for Keycloak); `users` is the static
     shortcut for tests (sha256(token) -> (subject, roles)). `approvals`: P6.4 approval service.
     `rollouts`: a control with status/signal and, for a real rollout, start (Temporal or in-process). `rollout_plan`
@@ -64,12 +65,10 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
             return JSONResponse(status_code=413, content=err)
         return await call_next(request)
     seen: dict[tuple[str, str], tuple[str, int, dict]] = {}   # bounded below
-    grants: dict[str, dict] = {}   # case id -> approval REFERENCES (token:<uuid>) kept server-side; bounded
+    grants = grant_store or MemoryGrants()   # case id -> approval REFERENCES (token:<uuid>), never signed tokens
 
     def _remember(case_id: str, **kw) -> None:
-        if case_id not in grants and len(grants) >= 1000:
-            grants.pop(next(iter(grants)))
-        grants.setdefault(case_id, {}).update(kw)
+        grants.remember(case_id, **kw)
 
     def _audit(p: Principal, case_id: str, action: str, obj: str, **detail) -> None:
         from datetime import UTC, datetime
@@ -352,7 +351,7 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
             if rollouts is None or not hasattr(rollouts, "start"):
                 raise errors.NotFound("rollout start is not configured")
             st = port.status(case_id)
-            g_ = grants.get(case_id, {})
+            g_ = grants.get(case_id)
             missing = [k for k in ("publish", "canary", "live") if k not in g_]
             if st["stage"] != "Approved" or not st.get("rule") or missing:
                 raise errors.Conflict("rollout needs an approved case and approvals for publish, canary and live"
@@ -377,7 +376,7 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
         if (g := guard(p, "auditor")) is not None:
             return g
         rep = audit.verify()
-        events = [e for e in audit.events if case_id is None or e.case_id == case_id][-500:]
+        events = audit.recent(case_id, 500)
         return {"verified": rep.ok, "count": rep.count, "head": audit.head(),
                 "events": [e.model_dump(mode="json") for e in events]}
 

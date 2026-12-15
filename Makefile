@@ -39,3 +39,8 @@ compose-lint:
 
 console:       ## build the approval console (needs Node 22): served by the API from console/dist
 	cd console && npm ci --no-audit --no-fund && npm run build
+
+feed-spike:    ## demo: make the synthetic traffic drift (a running rollout should halt itself)
+	docker compose exec -T worker-deploy sh -c "echo spike > /app/var/feed/mode"
+feed-normal:   ## demo: back to normal synthetic traffic
+	docker compose exec -T worker-deploy sh -c "echo normal > /app/var/feed/mode"

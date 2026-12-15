@@ -15,12 +15,12 @@ EXPECTED_TABLES = {
     "alembic_version", "case_record", "circular", "clause", "obligation", "policy_doc", "policy_chunk", "mapping",
     "rule", "rule_version", "artifact_label", "artifact_parent", "audit_event", "impact_report", "approval_pack",
     "approval", "approval_event", "deployment", "model_call_audit", "gold_set_item", "snapshot_pin", "rule_doc",
-    "approval_token", "token_nonce", "approver_record", "guardrail_ack", "engine_observation",
+    "approval_token", "token_nonce", "approver_record", "guardrail_ack", "engine_observation", "case_grant",
 }
 APPEND_ONLY = ["rule_version", "impact_report", "approval_pack", "approval", "approval_event", "deployment",
                "audit_event", "model_call_audit", "clause", "obligation", "mapping", "rule", "policy_doc",
                "policy_chunk", "artifact_parent", "snapshot_pin", "rule_doc", "approval_token", "token_nonce",
-               "approver_record", "guardrail_ack", "engine_observation"]
+               "approver_record", "guardrail_ack", "engine_observation", "case_grant"]
 
 
 # ---- static rules (need no database) --------------------------------------------------------------------------

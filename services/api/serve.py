@@ -28,6 +28,7 @@ from services.rollout.temporal_control import TemporalRolloutControl
 
 from .app import create_app
 from .auth import OidcAuthenticator
+from .grants import PostgresGrants
 from .ports import TemporalPort
 
 
@@ -58,5 +59,5 @@ def build(env=os.environ, *, approvals=None, rollout_plan=None):
     return create_app(
         port=port, registry=registry, audit=PostgresAuditLog(url), upload_root=Path(env["UPLOAD_ROOT"]),
         gates=OpaGates(url=env["OPA_URL"]), console_dir=Path(console) if console else None,
-        approvals=approvals(registry) if approvals else None,
+        approvals=approvals(registry) if approvals else None, grant_store=PostgresGrants(url),
         rollouts=TemporalRolloutControl(port) if approvals else None, rollout_plan=rollout_plan, **kw)

@@ -225,7 +225,11 @@ services:
       DATABASE_URL: *dburl
       TEMPORAL_ADDRESS: "temporal:7233"
       APPROVAL_PUBLIC_KEY_FILE: /run/secrets/approval_public.pem
-    volumes: ["./.run/secrets/approval_public.pem:/run/secrets/approval_public.pem:ro"]
+      FEED_ENABLED: "1"                         # synthetic traffic through the sandbox engine (local demo only)
+      FEED_MODE_FILE: /app/var/feed/mode        # `make feed-spike` / `make feed-normal`
+    volumes:
+      - "./.run/secrets/approval_public.pem:/run/secrets/approval_public.pem:ro"
+      - appdata:/app/var
     depends_on:
       migrate: {condition: service_completed_successfully}
       temporal: {condition: service_started}

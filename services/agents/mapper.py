@@ -46,6 +46,12 @@ class PolicyMapper:
                            explanation="process, facility or disclosure duty: ticketed for a human, not a rule")
         hits: list[Hit] = self.index.search(f"{ob.action.replace('_', ' ')} {ob.span_text}", k=self.k)
         by_id = {h.doc_id: h for h in hits}
+        if not hits:
+            # Nothing was retrieved, so nothing could be cited, and COVERED / PARTIAL / CONFLICT all require a
+            # citation: GAP is the only verdict the checks below would accept. No model call is needed (and a free-tier
+            # rate limit on 20+ pointless calls once failed a whole case).
+            return Mapping(id=mid, obligation_id=oid, verdict="GAP", backtestable=bool(fields), required_fields=fields,
+                           explanation="no existing policy clause or monitoring rule matched this obligation")
         quoted = "\n\n".join(f"[{h.doc_id}] ({h.kind})\n{self.texts.get(h.doc_id, '')}" for h in hits) or "(no hits)"
         msgs = [{"role": "system", "content": SYSTEM_DATA_RULE + " Compare a regulatory obligation with the bank's "
                  "existing policy clauses and monitoring rules. COVERED: fully met; PARTIAL: partly; GAP: nothing "

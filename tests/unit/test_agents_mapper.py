@@ -52,3 +52,10 @@ def test_every_quoted_hit_is_a_named_input_artefact_so_the_gateway_sees_its_labe
     quoted = {line[1:].split("]")[0] for line in prompt.splitlines() if line.startswith("[") and "] (" in line}
     assert quoted and all(any(a.endswith(":" + q) for a in arts) for q in quoted), (quoted, arts)
     assert arts[0].startswith("obligation:")
+
+
+def test_no_retrieved_hits_is_a_gap_without_any_model_call():
+    """Nothing retrieved means nothing to cite, so GAP is the only acceptable verdict: ask nobody."""
+    c = ScriptedClient({"verdict": "COVERED", "cited": ["POL-INVENTED/1"], "explanation": "must never be asked"})
+    r = PolicyMapper(c, InMemoryIndex(), {}).run(ob())
+    assert r.verdict == "GAP" and r.policy_clause_ids == [] and c.calls == []

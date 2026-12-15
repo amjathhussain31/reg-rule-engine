@@ -157,3 +157,21 @@ def test_unique_index_allows_only_one_successor_per_prev_hash(log, db):
         db.execute(ins, (prev_of_last, "sha256:" + "c" * 64))
     with pytest.raises(psycopg.errors.UniqueViolation):
         db.execute(ins, (None, "sha256:" + "d" * 64))  # a second genesis event
+
+
+def test_recent_returns_the_newest_events_of_a_case_oldest_first(pg_url, schema, db):
+    """The API's /audit on Postgres (it used to 500: only the in-memory log had `events`)."""
+    from datetime import UTC, datetime
+
+    from services.contracts.models import AuditEvent
+    from services.registry.audit_pg import PostgresAuditLog
+    log = PostgresAuditLog(pg_url, schema=schema)
+    try:
+        for i, case in enumerate(["c1", "c2", "c1", "c1"]):
+            log.append(AuditEvent(ts=datetime.now(UTC), actor="svc:t", actor_role="governance", case_id=case,
+                                  action="stage.rollout_note", object_ref=f"case:{case}", detail={"n": i}))
+        assert [e.detail["n"] for e in log.recent("c1")] == [0, 2, 3]
+        assert [e.detail["n"] for e in log.recent("c1", limit=2)] == [2, 3]
+        assert len(log.recent()) == 4 and log.recent("nobody") == []
+    finally:
+        log.close()

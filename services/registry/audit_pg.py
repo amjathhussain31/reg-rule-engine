@@ -73,6 +73,17 @@ class PostgresAuditLog:
             row = conn.execute("SELECT event_hash FROM audit_event ORDER BY seq DESC LIMIT 1").fetchone()
         return row[0] if row else None
 
+    def recent(self, case_id: str | None = None, limit: int = 500) -> list[AuditEvent]:
+        """The newest `limit` events (optionally of one case), oldest first: what the API's /audit serves."""
+        limit = max(1, min(int(limit), 500))
+        where, args = ("WHERE case_id = %s", (case_id,)) if case_id is not None else ("", ())
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT ts, actor, actor_role, case_id, action, object_ref, before_hash, after_hash, detail "
+                f"FROM audit_event {where} ORDER BY seq DESC LIMIT {limit}", args).fetchall()
+        return [AuditEvent(ts=r[0], actor=r[1], actor_role=r[2], case_id=r[3], action=r[4], object_ref=r[5],
+                           before_hash=r[6], after_hash=r[7], detail=r[8] or {}) for r in reversed(rows)]
+
     def verify(self, expected_head: str | None = None) -> VerifyReport:
         with self._pool.connection() as conn, conn.cursor(name="audit_verify") as cur:
             cur.execute("SELECT seq, to_char(ts AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), actor, "

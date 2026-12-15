@@ -68,7 +68,7 @@ PLAN = RolloutPlan(stages=[
     RolloutStage(name="canary-10", percent=10, min_dwell="4s", check_interval="2s"),
     RolloutStage(name="canary-50", percent=50, min_dwell="4s", check_interval="2s"),
     RolloutStage(name="live", percent=100, min_dwell="4s", check_interval="2s"),
-], tolerances={"alert_rate_relative": "0.5"})
+], tolerances={"alert_rate_relative": "0.25"})
 N = [0]
 
 
@@ -188,7 +188,7 @@ class World:
         self.ctx = ract.RolloutContext(
             registry=self.reg, audit=self.audit, gates=self.gates, approvers_of=self.approvals.approvers_of,
             acknowledged_of=self.approvals.acknowledged_of, observe=Traffic(self.sandbox, self.records).observe,
-            tolerance=__import__("decimal").Decimal("0.9"))   # demo: small clustered canary samples are noisy
+            tolerance=__import__("decimal").Decimal("0.25"))   # the spec tolerance (item 6)
         ract.configure(self.ctx)
         if backend == "temporal":
             self._temporal()

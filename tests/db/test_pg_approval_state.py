@@ -91,3 +91,21 @@ def test_the_state_tables_cannot_be_changed_or_deleted(rig, db):
                 c.execute(f"DELETE FROM {table}")
             with pytest.raises(psycopg.errors.RaiseException):
                 c.execute(f"TRUNCATE {table}")
+
+
+def test_grants_survive_a_restart_and_the_newest_row_per_kind_wins(db, pg_url, schema):
+    from services.api.grants import PostgresGrants
+    a = PostgresGrants(pg_url, schema=schema)
+    a.remember("case-1", publish={"approval_id": "approval:1", "ref": "token:aaa", "rule_hash": H})
+    a.remember("case-1", canary="token:bbb")
+    a.remember("case-1", canary="token:ccc")
+    a.close()
+    b = PostgresGrants(pg_url, schema=schema)                      # a new API process
+    try:
+        assert b.get("case-1") == {"publish": {"approval_id": "approval:1", "ref": "token:aaa", "rule_hash": H},
+                                   "canary": "token:ccc"}
+        assert b.get("case-2") == {}
+        with pytest.raises(ValueError):
+            b.remember("case-1", admin="token:x")
+    finally:
+        b.close()

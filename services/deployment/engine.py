@@ -9,6 +9,7 @@ Shadow mode evaluates and records what WOULD fire, but raises no alert to any qu
 """
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol
@@ -123,6 +124,8 @@ class SandboxAdapter:
 
     def __init__(self, engine: SandboxEngine | None = None, clock=lambda: datetime.now(UTC)):
         self.engine, self.clock = engine or SandboxEngine(), clock
+        # Activities run on worker threads and the traffic feed iterates the engine: one lock guards both.
+        self.lock = threading.RLock()
 
     def capabilities(self) -> Capabilities:
         return Capabilities(("1.0",), ("sum", "count", "min", "max", "count_distinct"), ("sliding",), MODES)
@@ -150,6 +153,10 @@ class SandboxAdapter:
         return problems
 
     def publish(self, artifact: EngineArtifact, claims: ApprovalClaims) -> Receipt:
+        with self.lock:
+            return self._publish(artifact, claims)
+
+    def _publish(self, artifact: EngineArtifact, claims: ApprovalClaims) -> Receipt:
         """`claims` come from a token the deployment service has ALREADY verified (signature, expiry, single use).
         The adapter re-checks the binding: same rule hash, this engine (defence in depth)."""
         if claims.rule_hash != artifact.rule_hash or self.name not in claims.target_engines:
@@ -164,6 +171,10 @@ class SandboxAdapter:
                        rule_hash=artifact.rule_hash, published_at=self.clock(), status="PUBLISHED")
 
     def activate(self, receipt: Receipt, mode: str, scope: str = "all") -> None:
+        with self.lock:
+            self._activate(receipt, mode, scope)
+
+    def _activate(self, receipt: Receipt, mode: str, scope: str) -> None:
         if mode not in MODES:
             raise errors.SchemaFailure(f"mode must be one of {MODES}")
         if mode == "canary" and not (scope.startswith("pct:") and 0 < _pct(scope) < 100):
@@ -177,6 +188,10 @@ class SandboxAdapter:
         hist.append(_Pointer(a.rule_hash, mode, scope))
 
     def deactivate(self, receipt: Receipt) -> None:
+        with self.lock:
+            self._deactivate(receipt)
+
+    def _deactivate(self, receipt: Receipt) -> None:
         """Rollback primitive: drop the pointer to this artefact; the previous artefact (if any) is live again."""
         a = self.engine.artifacts.get(receipt.rule_hash)
         if a is None:
