@@ -54,7 +54,13 @@ Each step says what you should see. **[T]** = checked from a terminal on 2026-12
    1. On your phone open Google Authenticator (or Microsoft Authenticator, FreeOTP), tap **+** -> **Scan a QR code**
       and scan the code on the screen. No camera: click "Unable to scan?" and type the key by hand (time-based, 6 digits).
    2. Type the 6-digit code the app shows into "One-time code", give the device any name ("my phone"), press Submit.
-   3. You are back in the console. Next time Keycloak asks for the password, then for the current 6-digit code.
+   3. Keycloak returns you to the console, which may say "needs one of the roles ...": that is expected. A session made
+      while enrolling has no one-time code in it, so the API (correctly) gives no approver role. Press "Sign in with
+      Keycloak" again: it now asks for the password and then the CURRENT 6-digit code (wait for a new code: the one
+      you just used cannot be reused), and you are in as approver.
+   **Phone app trouble:** if the QR will not scan or the app crashes, do not use the QR. Click "Unable to scan?"
+   and type the key into the app by hand (choose "enter a setup key", type: time based). Any TOTP app works
+   (Google Authenticator, Aegis, FreeOTP, 1Password, Bitwarden, Authy). Scan from a normal-size, un-zoomed window.
    Do the same for `approver2`; each approver account gets its own entry in the app. The API accepts the approver
    role only for tokens that show a one-time code (`amr` contains `otp`): without it you can read but not approve.
    If a user's app entry is lost: `docker compose --profile app run --rm keycloak-users python tools/keycloak_users.py --reset`

@@ -13,14 +13,21 @@ export async function pkcePair(verifier = random(48)) {
   return { verifier, challenge: b64url(digest) };
 }
 
+/** The authorize URL parameters. `prompt=login` always asks for credentials again: a Keycloak session created while an
+ *  approver ENROLLS their authenticator has only a password in its `amr`, and silently reusing it makes the API drop the
+ *  approver role ("needs one of the roles ..."). A fresh sign-in runs the one-time-code step. */
+export function authorizeParams(state: string, challenge: string, redirectUri: string): URLSearchParams {
+  return new URLSearchParams({
+    response_type: "code", client_id: CLIENT_ID, redirect_uri: redirectUri, scope: "openid", prompt: "login",
+    state, code_challenge: challenge, code_challenge_method: "S256",
+  });
+}
+
 export async function startLogin(): Promise<void> {
   const { verifier, challenge } = await pkcePair();
   const state = random(16);
   sessionStorage.setItem("pkce", JSON.stringify({ verifier, state }));
-  const q = new URLSearchParams({
-    response_type: "code", client_id: CLIENT_ID, redirect_uri: redirectUri(), scope: "openid",
-    state, code_challenge: challenge, code_challenge_method: "S256",
-  });
+  const q = authorizeParams(state, challenge, redirectUri());
   window.location.assign(`${ISSUER}/protocol/openid-connect/auth?${q}`);
 }
 
