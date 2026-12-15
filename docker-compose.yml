@@ -49,11 +49,28 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2   # pinned (was :latest); quay.io unreachable from the VM, 26.8.2 seen on the Hub mirror
     command: ["start-dev", "--import-realm"]   # imports deploy/keycloak/regengine-realm.json (P7.2)
-    volumes: ["./deploy/keycloak:/opt/keycloak/data/import:ro"]
+    volumes: ["./deploy/keycloak:/opt/keycloak/data/import:ro", "keycloakdata:/opt/keycloak/data"]   # users survive a restart
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dev-only-change-me}
+      KC_HOSTNAME: http://localhost:8080           # the issuer in every token, whatever address served it
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"      # containers may still reach it as http://keycloak:8080
+      KC_HTTP_ENABLED: "true"
     ports: ["127.0.0.1:8080:8080"]
+
+  keycloak-users:                # one-shot: creates requester + two approvers from the passwords in .env
+    profiles: ["app"]
+    image: reg-rule-engine:local
+    command: ["python", "tools/keycloak_users.py"]
+    environment:
+      KEYCLOAK_URL: "http://keycloak:8080"
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dev-only-change-me}
+      KC_REQUESTER_PASSWORD: ${KC_REQUESTER_PASSWORD:-}
+      KC_APPROVER1_PASSWORD: ${KC_APPROVER1_PASSWORD:-}
+      KC_APPROVER2_PASSWORD: ${KC_APPROVER2_PASSWORD:-}
+    depends_on:
+      keycloak: {condition: service_started}
+    restart: "no"
 
   seaweedfs:                     # object store (ADR 0002, replaces MinIO). Apache-2.0; see docs/LICENSES.md
     # Profile "objectstore": the default stack does not start it; nothing uses it before P2.3. Tag 4.57 exists on
@@ -122,8 +139,9 @@ services:
       TEMPORAL_ADDRESS: "temporal:7233"
       OPA_URL: "http://opa:8181"
       UPLOAD_ROOT: /app/var/docs
-      AUTH_MODE: ${AUTH_MODE:-dev-tokens}       # `oidc` once Keycloak login is wired (OIDC_* below)
-      ALLOW_DEV_TOKENS: "1"                     # local compose only
+      AUTH_MODE: ${AUTH_MODE:-oidc}             # Keycloak login (OIDC_* below); `dev-tokens` = local fallback
+      ALLOW_DEV_TOKENS: "1"                     # only read when AUTH_MODE=dev-tokens
+      CONSOLE_DIR: /app/console                 # built on the host: `make console`
       DEV_TOKENS_FILE: /run/secrets/dev_tokens.json
       APPROVAL_SIGNING_KEY_FILE: /run/secrets/approval_signing.pem   # the private key: this container ONLY (ADR 0005)
       ROLLOUT_PLAN: ${ROLLOUT_PLAN:-local}      # `spec` = 24 h shadow and long dwells
@@ -134,6 +152,7 @@ services:
       - appdata:/app/var
       - "./.run/secrets/dev_tokens.json:/run/secrets/dev_tokens.json:ro"
       - "./.run/secrets/approval_signing.pem:/run/secrets/approval_signing.pem:ro"
+      - "./console/dist:/app/console:ro"
     ports: ["127.0.0.1:8000:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}
@@ -229,6 +248,7 @@ services:
     restart: on-failure
 
 volumes:
+  keycloakdata:
   pgdata:
   temporaldata:
   seaweedfsdata:

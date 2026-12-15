@@ -36,3 +36,6 @@ check-schemas:
 	PYTHONPATH=. $(PY) tools/export_schemas.py --check
 compose-lint:
 	PYTHONPATH=. $(PY) tools/check_compose.py
+
+console:       ## build the approval console (needs Node 22): served by the API from console/dist
+	cd console && npm ci --no-audit --no-fund && npm run build

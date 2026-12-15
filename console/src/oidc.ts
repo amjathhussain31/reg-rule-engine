@@ -1,0 +1,48 @@
+// OIDC authorization code + PKCE against Keycloak (public client, no secret, no implicit flow).
+// The access token is kept in sessionStorage (this tab only); the verifier and state live there only during the redirect.
+const ISSUER: string = (import.meta as any).env?.VITE_OIDC_ISSUER ?? "http://localhost:8080/realms/regengine";
+const CLIENT_ID: string = (import.meta as any).env?.VITE_OIDC_CLIENT ?? "regengine-console";
+
+const b64url = (buf: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf as ArrayBuffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const random = (n = 32) => b64url(crypto.getRandomValues(new Uint8Array(n)));
+const redirectUri = () => window.location.origin + "/";
+
+export async function pkcePair(verifier = random(48)) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  return { verifier, challenge: b64url(digest) };
+}
+
+export async function startLogin(): Promise<void> {
+  const { verifier, challenge } = await pkcePair();
+  const state = random(16);
+  sessionStorage.setItem("pkce", JSON.stringify({ verifier, state }));
+  const q = new URLSearchParams({
+    response_type: "code", client_id: CLIENT_ID, redirect_uri: redirectUri(), scope: "openid",
+    state, code_challenge: challenge, code_challenge_method: "S256",
+  });
+  window.location.assign(`${ISSUER}/protocol/openid-connect/auth?${q}`);
+}
+
+/** If the page was opened by the redirect back from Keycloak, trade the code for a token. Returns it, or null. */
+export async function finishLogin(): Promise<string | null> {
+  const p = new URLSearchParams(window.location.search);
+  const code = p.get("code");
+  if (!code) return null;
+  const saved = JSON.parse(sessionStorage.getItem("pkce") ?? "{}");
+  sessionStorage.removeItem("pkce");
+  window.history.replaceState({}, "", window.location.pathname);
+  if (!saved.verifier || saved.state !== p.get("state")) throw new Error("sign-in state mismatch: start again");
+  const r = await fetch(`${ISSUER}/protocol/openid-connect/token`, {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "authorization_code", client_id: CLIENT_ID, code,
+      redirect_uri: redirectUri(), code_verifier: saved.verifier }),
+  });
+  const data = await r.json();
+  if (!r.ok || !data.access_token) throw new Error(data.error_description ?? "token request failed");
+  return data.access_token as string;
+}
+
+export const logoutUrl = () =>
+  `${ISSUER}/protocol/openid-connect/logout?` +
+  new URLSearchParams({ client_id: CLIENT_ID, post_logout_redirect_uri: redirectUri() });

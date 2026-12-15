@@ -9,9 +9,9 @@ const page = await browser.newPage();
 const errors = [];
 page.on("pageerror", (e) => errors.push(String(e)));
 const signIn = async (tok) => {
-  await page.goto(base);
+  await page.goto(base + "/?dev=1");
   await page.getByLabel("Bearer token").fill(tok);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Use token" }).click();
 };
 try {
   // 1. the requester can see the case but the server refuses their decision (maker-checker)

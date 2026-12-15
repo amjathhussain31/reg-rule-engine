@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, hasToken, Json, newKey, setToken } from "./api";
+import { finishLogin, logoutUrl, startLogin } from "./oidc";
 import { barWidth, pct, shortHash } from "./format";
 
 const TABS = ["Evidence", "Lineage", "Impact", "Diff", "Obligations", "Decision", "Rollout", "Audit"] as const;
@@ -33,7 +34,7 @@ export function App() {
       <header>
         <h1>Rule approval console</h1>
         <button onClick={() => setCaseId(null)}>Review queue</button>
-        <button onClick={() => { setToken(""); setAuthed(false); setCaseId(null); }}>Sign out</button>
+        <button onClick={() => { setToken(""); window.location.assign(logoutUrl()); }}>Sign out</button>
       </header>
       <main>{caseId ? <CaseView id={caseId} /> : <Queue open={setCaseId} />}</main>
     </>
@@ -41,6 +42,29 @@ export function App() {
 }
 
 function Login({ onDone }: { onDone: () => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(() => new URLSearchParams(window.location.search).has("code"));
+  useEffect(() => {
+    finishLogin()
+      .then(async (t) => { if (t) { setToken(t); await api.cases(); onDone(); } })
+      .catch((e) => { setToken(""); setErr((e as Error).message); })
+      .finally(() => setBusy(false));
+  }, []);
+  return (
+    <main>
+      <div className="card">
+        <h2>Sign in</h2>
+        <p className="muted">You sign in at the identity provider (Keycloak). Approvers also enter a one-time code.</p>
+        <button className="primary" onClick={() => startLogin()} disabled={busy}>{busy ? "Signing in..." : "Sign in with Keycloak"}</button>
+        {err && <p className="err" role="alert">{err}</p>}
+      </div>
+      {new URLSearchParams(window.location.search).has("dev") && <DevTokenLogin onDone={onDone} />}
+    </main>
+  );
+}
+
+/** Development and tests only (open the page with ?dev=1): paste a bearer token instead of the Keycloak login. */
+function DevTokenLogin({ onDone }: { onDone: () => void }) {
   const [t, setT] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const go = async () => {
@@ -48,15 +72,12 @@ function Login({ onDone }: { onDone: () => void }) {
     try { await api.cases(); onDone(); } catch (e) { setToken(""); setErr((e as Error).message); }
   };
   return (
-    <main>
-      <div className="card">
-        <h2>Sign in</h2>
-        <p className="muted">Paste your bearer token (an access token from the identity provider). It is kept for this tab only.</p>
-        <input aria-label="Bearer token" type="password" value={t} onChange={(e) => setT(e.target.value)} size={60} />{" "}
-        <button className="primary" onClick={go} disabled={!t.trim()}>Sign in</button>
-        {err && <p className="err" role="alert">{err}</p>}
-      </div>
-    </main>
+    <div className="card">
+      <h2>Development sign-in</h2>
+      <input aria-label="Bearer token" type="password" value={t} onChange={(e) => setT(e.target.value)} size={60} />{" "}
+      <button onClick={go} disabled={!t.trim()}>Use token</button>
+      {err && <p className="err" role="alert">{err}</p>}
+    </div>
   );
 }
 
