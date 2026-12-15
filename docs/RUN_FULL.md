@@ -12,7 +12,8 @@ For the small one-command demo see `docs/RUN_LOCAL.md`; this guide is the full a
 - Your git-ignored `.env` in the repo root with these NAMES set (values are yours; nothing here prints them):
   `POSTGRES_PASSWORD` (optional, has a dev default), `GRAFANA_ADMIN_PASSWORD` (required, no default),
   `KEYCLOAK_ADMIN_PASSWORD` (optional, dev default), `KC_REQUESTER_PASSWORD`, `KC_APPROVER1_PASSWORD`,
-  `KC_APPROVER2_PASSWORD` (14+ characters each), and `LLM_API_KEY` for real models.
+  `KC_APPROVER2_PASSWORD` (14+ characters each), optionally `KC_AUDITOR_PASSWORD` (creates the user `auditor1`, the
+  only login that can read the **Audit** tab: approvers get 403 there by design), and `LLM_API_KEY` for real models.
 - An authenticator app on your phone (Google Authenticator, Microsoft Authenticator, Aegis, ...) for the approvers.
 
 ## Start and stop

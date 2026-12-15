@@ -68,6 +68,7 @@ services:
       KC_REQUESTER_PASSWORD: ${KC_REQUESTER_PASSWORD:-}
       KC_APPROVER1_PASSWORD: ${KC_APPROVER1_PASSWORD:-}
       KC_APPROVER2_PASSWORD: ${KC_APPROVER2_PASSWORD:-}
+      KC_AUDITOR_PASSWORD: ${KC_AUDITOR_PASSWORD:-}     # optional: creates `auditor1` (reads the audit trail)
     depends_on:
       keycloak: {condition: service_started}
     restart: "no"

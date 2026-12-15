@@ -20,6 +20,6 @@ def test_the_user_script_repairs_the_same_policy_on_an_existing_realm():
         assert REALM[key] == value, key
 
 
-def test_approvers_are_forced_to_enrol_otp_and_the_requester_is_not():
+def test_approvers_are_forced_to_enrol_otp_and_nobody_else_is():
     needs = {name: group == "approvers" for name, _, group in keycloak_users.USERS}
-    assert needs == {"requester": False, "approver1": True, "approver2": True}
+    assert needs == {"requester": False, "approver1": True, "approver2": True, "auditor1": False}

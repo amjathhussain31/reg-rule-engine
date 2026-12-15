@@ -31,7 +31,9 @@ USERS = [  # username, env var of its password, group
     ("requester", "KC_REQUESTER_PASSWORD", "analysts"),
     ("approver1", "KC_APPROVER1_PASSWORD", "approvers"),
     ("approver2", "KC_APPROVER2_PASSWORD", "approvers"),
+    ("auditor1", "KC_AUDITOR_PASSWORD", "auditors"),     # optional: only created when its password is set
 ]
+OPTIONAL = {"KC_AUDITOR_PASSWORD"}
 
 
 def call(method: str, path: str, token: str | None = None, body=None, form: dict | None = None):
@@ -114,6 +116,9 @@ def main() -> int:
     _, groups, _ = call("GET", f"/admin/realms/{REALM}/groups", t)
     gid = {g["name"]: g["id"] for g in groups}
     for name, var, group in USERS:
+        if var in OPTIONAL and not os.environ.get(var):
+            print(f"{name}: skipped ({var} not set; the Audit tab is then readable by nobody you can sign in as)")
+            continue
         code, found, _ = call("GET", f"/admin/realms/{REALM}/users?username={name}&exact=true", t)
         if found and "--reset" in sys.argv:       # drop the user (and any half-finished authenticator) and recreate
             call("DELETE", f"/admin/realms/{REALM}/users/{found[0]['id']}", t)
