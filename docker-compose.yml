@@ -11,7 +11,7 @@ x-case-worker: &case-worker
   TEMPORAL_ADDRESS: "temporal:7233"
   DOCUMENT_ROOT: /app/var/docs
   SNAPSHOT_ROOT: /app/var/snapshots
-  SNAPSHOT_ID: "snapshot:demo"
+  SNAPSHOT_ID: "snapshot:demo-v2"
   GATEWAY_URL: ${GATEWAY_URL:-http://gateway:8000}     # http://gateway-scripted:8000 for the scripted demo
   BANK_PROFILE_JSON: '{"id": "LOCAL-BANK", "licence": "scheduled_commercial_bank", "products": ["cards", "upi"], "roles": ["issuer"]}'
 
@@ -116,7 +116,7 @@ services:
     profiles: ["app"]
     image: reg-rule-engine:local
     command: ["python", "tools/seed_snapshot.py"]
-    environment: {DATABASE_URL: *dburl, SNAPSHOT_ROOT: /app/var/snapshots, SNAPSHOT_ID: "snapshot:demo"}
+    environment: {DATABASE_URL: *dburl, SNAPSHOT_ROOT: /app/var/snapshots, SNAPSHOT_ID: "snapshot:demo-v2"}
     volumes: [appdata:/app/var]
     depends_on:
       migrate: {condition: service_completed_successfully}

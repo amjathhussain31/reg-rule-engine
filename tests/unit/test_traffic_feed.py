@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from data.generator import generate
+from data.realistic import generate_realistic as generate
 from services.contracts.models import ApprovalClaims
 from services.deployment.engine import SandboxAdapter, bucket
 from services.deployment.feed import TrafficFeed, read_mode, stage_of

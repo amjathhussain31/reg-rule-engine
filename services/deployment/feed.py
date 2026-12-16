@@ -21,7 +21,7 @@ from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
-from data.generator import generate
+from data.realistic import generate_realistic
 from services.deployment.engine import SandboxAdapter, _pct, bucket
 
 SCENARIOS = ("normal", "spike")
@@ -55,7 +55,7 @@ class TrafficFeed:
 
     def step(self) -> list[tuple[str, str, int, int]]:
         """One cycle. Returns what it recorded: (rule hash, stage, alerts, records seen)."""
-        recs = generate(self.batch, seed=next(self._seeds), customers=self.customers)
+        recs = generate_realistic(self.batch, seed=next(self._seeds), customers=self.customers)
         if self.mode() == "spike":
             recs = spike(recs)
         out: list[tuple[str, str, int, int]] = []

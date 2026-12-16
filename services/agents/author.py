@@ -7,6 +7,7 @@ mapping is NON_AUTOMATABLE gets no rule. Fields that the DSL does not have are r
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -58,6 +59,22 @@ class AuthorResult:
     errors: list[str] = field(default_factory=list)
 
 
+_MANDATE_WORDS = re.compile(r"recurring|e-?\s?mandate|standing instruction", re.IGNORECASE)
+
+
+def scope_errors(rule: dict, ob: Obligation, clause_text: str | None) -> list[str]:
+    """A rule drafted from an obligation about recurring / e-mandate payments must say so in its condition. Found on the
+    first real model run: clause 8(a) ("All recurring transactions may be authorised without AFA up to 15,000 ...") gave
+    a rule on every INR payment above 15,000 without AFA, which fired on 42 % of the demo data. The obligation's own
+    sentence may not name the mandate ("Transactions above this amount ..."), so the whole clause is searched."""
+    if not _MANDATE_WORDS.search(ob.span_text + " " + (clause_text or "")):
+        return []
+    if "txn.mandate" in str(rule.get("when", "")):
+        return []
+    return ["scope: the obligation concerns recurring / e-mandate payments, so the condition must include "
+            "txn.mandate == 'recurring' (otherwise the rule alerts on every payment)"]
+
+
 class RuleAuthor:
     def __init__(self, client: GatewayClient, service: LocalRuleService | None = None, max_repairs: int = MAX_REPAIRS,
                  effective_from: date | None = None):
@@ -99,6 +116,7 @@ class RuleAuthor:
             out["report"] = rep
             errs = [f"{x.path or ''} {x.code}: {x.message}"[:300] for x in rep.diagnostics if x.severity == "error"]
             errs += [f"lint {x.code}: {x.message}"[:300] for x in rep.lint if x.severity == "error"]
+            errs += scope_errors(rule, ob, clause_text)
             return rule, errs
 
         artifacts = [f"obligation:{ob.id}"] + ([mapping.id] if mapping else [])   # the mapping text is quoted too

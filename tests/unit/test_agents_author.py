@@ -73,3 +73,21 @@ def _gold(r):
     return {"txn__type": r["txn.type"], "txn__amount": Decimal(r["txn.amount"]),
             "txn__mandate": "recurring" if r["txn.is_recurring"] else None,
             "txn__auth": "afa" if r["txn.afa"] else "none", "txn__purpose": r["txn.mcc_class"]}
+
+
+def test_a_rule_about_recurring_payments_must_say_so_in_its_condition():
+    """The first real model run drafted clause 8(a) without txn.mandate: it alerted on EVERY payment above 15,000
+    without AFA (42 % of the demo data). The author now feeds that back as an error and the model repairs it."""
+    broad = {**GOOD, "when": "txn.amount > 15000 && txn.auth != 'afa'"}
+    a, c = author(broad, GOOD)
+    clause = "All recurring transactions may be authorised without AFA up to 15,000."
+    r = a.run(OB, "RBI-EMANDATE-2026", clause_text=clause)
+    assert r.report.ok and r.attempts == 2 and r.rule["when"] == GOOD["when"]
+    assert "txn.mandate == 'recurring'" in c.calls[1]["messages"][-1]["content"]
+
+
+def test_the_mandate_condition_is_not_demanded_when_the_obligation_is_not_about_mandates():
+    text = "A cash deposit above 10 lakh shall be reported."
+    ob = OB.model_copy(update={"span_text": text, "span_hash": span_hash(text)})
+    a, _ = author({**GOOD, "when": "txn.type == 'cash_deposit' && txn.amount > 1000000"})
+    assert a.run(ob, "X").attempts == 1
