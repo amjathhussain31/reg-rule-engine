@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 
+from services.contracts.errors import PolicyUnavailable
 from services.contracts.ids import make_id
 from services.contracts.models import Mapping
 from services.contracts.protocols import GatewayClient
@@ -35,9 +36,11 @@ class PolicyMapper:
         """`texts`: doc id -> text of every indexed document (the mapper quotes hits to the model)."""
         self.client, self.index, self.texts, self.k = client, index, texts, k
         self.index_version, self.max_repairs = index_version, max_repairs
+        self.refused = False   # True when the LAST run() was refused by the gateway (no model may read policy text)
         self.required_fields = required_fields or (lambda ob: [])
 
     def run(self, ob: Obligation) -> Mapping:
+        self.refused = False
         mid = mapping_id(ob, self.index_version)
         oid = make_id("obligation", ob.id)
         fields = list(self.required_fields(ob))
@@ -74,7 +77,16 @@ class PolicyMapper:
         # EVERY quoted hit is a named input artefact, so the gateway joins its label into the data class (P9.2
         # review B1): policy text is INTERNAL at least; an unregistered id is refused (fail closed).
         artifacts = [make_id("obligation", ob.id)] + [f"{h.kind}:{h.doc_id}" for h in hits]
-        res = bounded_repair(self.client, "policy_mapping", artifacts, msgs, check, self.max_repairs)
+        try:
+            res = bounded_repair(self.client, "policy_mapping", artifacts, msgs, check, self.max_repairs)
+        except PolicyUnavailable:
+            # The gateway refused: bank policy text is INTERNAL and no approved model on this deployment may read it
+            # (ADR 0001; e.g. a public-only provider). Nothing was sent, so nothing is cited and nothing leaks. The case
+            # must go on without a policy comparison, saying so; a human compares the policies.
+            self.refused = True
+            return Mapping(id=mid, obligation_id=oid, verdict="GAP", backtestable=bool(fields), required_fields=fields,
+                           explanation="not compared with bank policies: policy text is internal and no approved model "
+                                       "may read it on this deployment; a human must compare the policies")
         if res.value is None or res.leftover_errors:
             return Mapping(id=mid, obligation_id=oid, verdict="GAP", backtestable=bool(fields), required_fields=fields,
                            explanation="mapping could not be validated; treated as GAP for a human to review")

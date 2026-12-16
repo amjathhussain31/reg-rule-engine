@@ -100,6 +100,7 @@ MAX_OUT = 20_000_000
 
 def _communicate_capped(proc, data: bytes, timeout: float, cap: int):
     """Feed stdin, read at most `cap` bytes of stdout, kill the child on timeout or overflow."""
+    import select
     import threading
     import time
     deadline = time.monotonic() + timeout
@@ -113,7 +114,10 @@ def _communicate_capped(proc, data: bytes, timeout: float, cap: int):
     chunks, total = [], 0
     try:
         while True:
-            if time.monotonic() > deadline:
+            left = deadline - time.monotonic()
+            # wait for output only until the deadline: a bare read1() blocks for as long as the child is silent, so a
+            # slow hostile PDF that prints nothing was never stopped by the time limit (found 2026-12-16 under load)
+            if left <= 0 or not select.select([proc.stdout], [], [], left)[0]:
                 raise subprocess.TimeoutExpired(proc.args, timeout)
             chunk = proc.stdout.read1(65536)
             if not chunk:

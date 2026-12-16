@@ -136,7 +136,7 @@ class CaseSteps:
             # No policy corpus and nothing cited: the mapper was shown no bank text, so the mapping holds only what the
             # public circular said. Any corpus keeps the registry's INTERNAL default (fail closed); citing a policy
             # still raises it to INTERNAL inside the registry.
-            public = not texts and not m.policy_clause_ids and not m.rule_ids
+            public = (not texts or mapper.refused) and not m.policy_clause_ids and not m.rule_ids
             out.append(self.d.registry.put_mapping(case_id, m, Label.PUBLIC if public else Label.INTERNAL))
             self._audit(case_id, "mapping.created", m.id, actor="agent:mapper", role="agent", verdict=m.verdict)
         return out

@@ -59,3 +59,21 @@ def test_no_retrieved_hits_is_a_gap_without_any_model_call():
     c = ScriptedClient({"verdict": "COVERED", "cited": ["POL-INVENTED/1"], "explanation": "must never be asked"})
     r = PolicyMapper(c, InMemoryIndex(), {}).run(ob())
     assert r.verdict == "GAP" and r.policy_clause_ids == [] and c.calls == []
+
+
+def test_a_gateway_refusal_of_internal_policy_text_gives_an_honest_gap_not_a_failed_case():
+    """Real run 2026-12-16: Groq's models are public-only, the gateway answered 503 policy_unavailable, the mapper
+    let it escape and the case failed. Now the case goes on and says the policies were not compared."""
+    from services.contracts.errors import PolicyUnavailable
+
+    class Refusing:
+        def chat(self, *a, **k):
+            raise PolicyUnavailable("gateway 503 policy_unavailable: no approved model is allowed for this data class")
+
+    m, _ = rig()
+    m.client = Refusing()
+    out = m.run(ob())
+    assert out.verdict == "GAP" and not out.policy_clause_ids and "not compared" in out.explanation
+    assert m.refused is True
+    m.client = ScriptedClient({"verdict": "COVERED", "cited": ["POL-NOTIFY/2.1"], "explanation": "ok"})
+    assert m.run(ob()).verdict == "COVERED" and m.refused is False     # the flag is per run
