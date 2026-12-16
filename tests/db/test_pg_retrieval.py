@@ -59,3 +59,14 @@ def test_bad_k_and_bad_chunks_are_refused(ix):
         index.search("x", k=0)
     with pytest.raises(ValueError):
         index.add_policy(policy_hash("P"), "P", "bad id with spaces", "t")
+
+
+def test_a_loaded_policy_chunk_has_an_internal_label_the_gateway_can_read(ix):
+    """The mapper quotes `policy:<chunk id>` to the model: an unlabelled id is refused (403), so loading must label it."""
+    from services.registry.labels import Label
+    reg, index = ix
+    text = "AFA is required above INR 15,000."
+    cid = index.add_policy(policy_hash("SYN-1"), "SYNTHETIC EXAMPLE", "1.1", text)
+    assert reg.label_of(f"policy:{cid}") == Label.INTERNAL
+    assert index.texts()[cid].startswith("AFA is required")
+    assert index.add_policy(policy_hash("SYN-1"), "SYNTHETIC EXAMPLE", "1.1", text) == cid

@@ -128,14 +128,15 @@ class CaseSteps:
     # 4. policy mapping
     def map_policies(self, case_id: str, obligation_ids: list[str]) -> list[str]:
         obs = self.d.registry.get_obligations(obligation_ids)
-        mapper = PolicyMapper(self._for(self.d.author, case_id), self.d.index, self.d.index_texts)
+        texts = {**self.d.index_texts, **(self.d.index.texts() if hasattr(self.d.index, "texts") else {})}
+        mapper = PolicyMapper(self._for(self.d.author, case_id), self.d.index, texts)
         out = []
         for ob in obs:
             m = mapper.run(ob)
             # No policy corpus and nothing cited: the mapper was shown no bank text, so the mapping holds only what the
             # public circular said. Any corpus keeps the registry's INTERNAL default (fail closed); citing a policy
             # still raises it to INTERNAL inside the registry.
-            public = not self.d.index_texts and not m.policy_clause_ids and not m.rule_ids
+            public = not texts and not m.policy_clause_ids and not m.rule_ids
             out.append(self.d.registry.put_mapping(case_id, m, Label.PUBLIC if public else Label.INTERNAL))
             self._audit(case_id, "mapping.created", m.id, actor="agent:mapper", role="agent", verdict=m.verdict)
         return out

@@ -115,7 +115,7 @@ services:
   seed:                          # one-shot trusted registrar step: synthetic snapshot, pinned in the registry
     profiles: ["app"]
     image: reg-rule-engine:local
-    command: ["python", "tools/seed_snapshot.py"]
+    command: ["sh", "-c", "python tools/seed_snapshot.py && python tools/load_policies.py"]
     environment: {DATABASE_URL: *dburl, SNAPSHOT_ROOT: /app/var/snapshots, SNAPSHOT_ID: "snapshot:demo-v2"}
     volumes: [appdata:/app/var]
     depends_on:

@@ -122,7 +122,15 @@ class PgIndex:
             conn.execute("INSERT INTO policy_chunk (chunk_id, policy_hash, policy_clause_id, text, embedding) "
                          "VALUES (%s, %s, %s, %s, %s::vector) ON CONFLICT DO NOTHING",
                          (cid, policy_hash, clause_id, text, self._vec(self.embedder.embed(text))))
+            # the gateway joins the label of every quoted hit (`policy:<chunk id>`): bank policy text is INTERNAL
+            conn.execute("INSERT INTO artifact_label (artifact_id, label) VALUES (%s, 'INTERNAL') "
+                         "ON CONFLICT (artifact_id) DO NOTHING", (f"policy:{cid}",))
         return cid
+
+    def texts(self) -> dict[str, str]:
+        """chunk id -> text of every policy chunk (what the mapper quotes to the model, once the gateway allows it)."""
+        with self.pool.connection() as conn:
+            return {r[0]: r[1] for r in conn.execute("SELECT chunk_id, text FROM policy_chunk").fetchall()}
 
     def add_rule(self, rule_hash: str, rule_id: str, text: str) -> None:
         if not text.strip() or "\x00" in text:

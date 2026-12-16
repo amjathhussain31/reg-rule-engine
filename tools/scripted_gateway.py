@@ -25,6 +25,12 @@ def answer(task: str, messages: list[dict]):
     if task == "extraction":
         return emandate_extraction(messages)
     if task == "policy_mapping":
+        # cite the best retrieved policy clause when there is one (a scripted stand-in for the model's judgement)
+        text = " ".join(m.get("content", "") for m in messages)
+        hits = re.findall(r"^\[(pc:[0-9a-f]+)\] \(policy\)", text, re.M)
+        if hits:
+            return {"verdict": "PARTIAL", "cited": hits[:1],
+                    "explanation": "scripted: the retrieved bank policy clause covers part of this obligation"}
         return {"verdict": "GAP", "cited": [], "explanation": "scripted: no existing policy matched"}
     if task == "rule_authoring":
         return GOOD_8A_RULE

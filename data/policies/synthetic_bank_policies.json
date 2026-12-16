@@ -1,0 +1,22 @@
+{
+  "about": "SYNTHETIC EXAMPLE internal policies of a fictional bank, written for the demo (not a real bank's text, not legal advice). They exist so that the policy-mapping step has something to compare a circular's obligations with. Replace them with the bank's own policies; load with tools/load_policies.py.",
+  "synthetic": true,
+  "policies": [
+    {"policy": "SYN-POL-EMANDATE-REG", "title": "SYNTHETIC EXAMPLE: Recurring payment (e-mandate) registration",
+     "clauses": [
+       {"clause": "1.1", "text": "A recurring payment mandate on a customer's card, account or prepaid instrument is registered only after the customer completes additional factor of authentication (AFA) with the issuing bank. The bank does not accept AFA performed by the merchant."},
+       {"clause": "1.2", "text": "Every e-mandate records a validity period and a maximum debit amount. The customer can modify or withdraw the mandate at any time through the mobile app, internet banking or the branch."}]},
+    {"policy": "SYN-POL-EMANDATE-LIMITS", "title": "SYNTHETIC EXAMPLE: Authentication limits for recurring debits",
+     "clauses": [
+       {"clause": "2.1", "text": "Recurring debits of up to INR 15,000 per transaction may be processed without additional factor of authentication once the mandate is registered. A recurring debit above INR 15,000 requires AFA for that transaction."},
+       {"clause": "2.2", "text": "Insurance premium, mutual fund subscription and credit card bill payments have a higher per-transaction limit of INR 1,00,000 before AFA is required."}]},
+    {"policy": "SYN-POL-CUST-ALERT", "title": "SYNTHETIC EXAMPLE: Customer alerts for recurring debits",
+     "clauses": [
+       {"clause": "3.1", "text": "The bank sends the customer a pre-debit notification at least 24 hours before each recurring debit, stating the merchant, the amount, the debit date and the reference of the mandate."},
+       {"clause": "3.2", "text": "The customer can opt out of an upcoming debit from the notification. After each debit the bank sends a confirmation with the amount and the merchant."}]},
+    {"policy": "SYN-POL-AUTH-STD", "title": "SYNTHETIC EXAMPLE: Customer authentication standard",
+     "clauses": [
+       {"clause": "4.1", "text": "Online and mobile transactions are authenticated with at least two factors from different categories: something the customer knows (PIN, password) and something the customer has (one-time password sent to the registered mobile, device-bound token)."},
+       {"clause": "4.2", "text": "Authentication codes are valid for a single transaction and expire within five minutes. Three consecutive failed attempts lock the instrument until the customer re-verifies identity."}]}
+  ]
+}
