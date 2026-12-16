@@ -114,3 +114,7 @@ pre.json { background: var(--tint); border-radius: 8px; padding: 10px 12px; max-
 .diff-row { display: contents; }
 .dl { margin: 0; padding: 1px 12px; font: 12.5px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; border-top: 1px solid #f0f4f4; background: #fff; }
 .dl.del { background: #fde4e2; } .dl.add { background: #dcf5e6; } .dl.chg { background: #fff1cf; } .dl.empty { background: #f5f8f8; }
+/* limits grid */
+table.limits td.lim { font-weight: 600; text-align: center; }
+table.limits td.quiet { background: #effaf6; color: #176b46; } table.limits td.alert { background: #fde4e2; color: #8a1f1f; }
+table.limits td.flip { box-shadow: inset 0 0 0 2px var(--navy); }

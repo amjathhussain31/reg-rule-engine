@@ -101,3 +101,13 @@ def test_rule_source_returns_rule_clause_and_span_and_hides_text_from_an_auditor
     a = c.get("/cases/case-1/rule", headers=H("tok-auditor")).json()
     assert a["clause"]["text"] is None and a["span"] is None and a["rule"]["when"]
     assert c.get("/cases/case-1/rule", headers=H("tok-owner")).status_code == 403
+
+
+def test_limits_endpoint_serves_the_grid_to_every_reader_role(api):  # noqa: F811
+    c, *_ = api
+    submit(c)
+    assert c.get("/cases/case-1/limits").status_code == 401
+    for tok in ("tok-approver", "tok-analyst", "tok-auditor"):
+        g = c.get("/cases/case-1/limits", headers=H(tok)).json()
+        assert "supported" in g
+    assert c.get("/cases/case-1/limits", headers=H("tok-owner")).status_code == 403

@@ -27,6 +27,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 from .auth import Principal, StaticTokens  # noqa: E402  (Principal re-exported for callers)
 from .grants import MemoryGrants  # noqa: E402
+from .limits import limits_grid  # noqa: E402
 from .outcomes import outcome  # noqa: E402
 
 
@@ -260,6 +261,21 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
                 "full": body, "previous": previous,
                 "obligation_id": ob_id, "clause": clause,
                 "span": ob.span_text if ob is not None and show_text else None}
+
+    @app.get("/cases/{case_id}/limits")
+    async def limits(case_id: str, authorization: str | None = Header(default=None)):
+        """What the drafted rule does just below, on and just above each of its limits (made-up records, real
+        evaluator). Shows rule behaviour only, never circular text."""
+        p = who(authorization)
+        if (g := guard(p, "analyst", "approver", "auditor")) is not None:
+            return g
+        try:
+            st = port.status(case_id)
+            if not st.get("rule"):
+                return _err(404, "NotFound", "no rule drafted for this case")
+            return limits_grid(registry.get_rule_version(RuleRef(**st["rule"])))
+        except Exception as e:  # noqa: BLE001
+            return mapped(e)
 
     @app.get("/cases/{case_id}/obligations")
     async def obligations(case_id: str, authorization: str | None = Header(default=None)):

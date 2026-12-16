@@ -6,6 +6,7 @@ setRefresher(refreshAccessToken);
 import { barWidth, deploymentLabel, pct, shortHash } from "./format";
 import { splitConditions, plain } from "./conditions";
 import { diffRows, jsonLines } from "./linediff";
+import { columnLabel, fieldLabel, flipSentence } from "./limits";
 import { SETTLED, STEPS, STEP_TAB, stepStates } from "./pipeline";
 import { msUntilRefresh, NOTICE_KEY, SESSION_ENDED, tokenExpiry, tokenUsername } from "./session";
 
@@ -322,6 +323,7 @@ function Lineage({ lineage }: { lineage?: Json }) {
 function Impact({ id, rule }: { id: string; rule: Json }) {
   const s = useLoad(() => api.impact(id, rule), [id, rule.rule_hash]);
   return (
+    <>
     <Show s={s}>{(r) => (
       <div className="card">
         <h3>Backtest impact</h3>
@@ -341,6 +343,8 @@ function Impact({ id, rule }: { id: string; rule: Json }) {
         <p className="muted">Engine <code>{r.engine_version}</code> · snapshot <code>{shortHash(r.snapshot_hash)}</code> · result <code>{shortHash(r.result_hash)}</code></p>
       </div>)}
     </Show>
+    <LimitsGrid id={id} rule={rule} />
+    </>
   );
 }
 
@@ -394,6 +398,40 @@ function FullDiff({ src }: { src: Json }) {
   );
 }
 
+/** What the rule does just below, on and just above each limit, for made-up records run through the real evaluator. */
+function LimitsGrid({ id, rule }: { id: string; rule: Json }) {
+  const s = useLoad(() => api.limits(id), [id, rule.rule_hash]);
+  return (
+    <Show s={s}>{(g: Json) => {
+      if (!g.supported) return <div className="card"><h3>Rule at its limits</h3><p className="muted">{g.reason}</p></div>;
+      const rows = g.rows as (string | null)[];
+      const cells = g.cells as boolean[][];
+      const cols = g.columns as Json[];
+      const held = Object.entries(g.held as Record<string, string>);
+      return (
+        <div className="card">
+          <h3>Rule at its limits <span className="muted">(what the rule does; compare with the clause)</span></h3>
+          <table className="limits">
+            <thead><tr><th>{fieldLabel(g.row_field)}</th>{cols.map((c) => <th key={String(c.value)}>{columnLabel(g.column_field)}: {c.label}</th>)}</tr></thead>
+            <tbody>{rows.map((r, ri) => (
+              <tr key={String(r)}>
+                <td><b>{r ?? "no numeric limit"}</b></td>
+                {cols.map((c, ci) => {
+                  const flip = ri > 0 && cells[ri][ci] !== cells[ri - 1][ci];
+                  return <td key={String(c.value)} className={`lim ${cells[ri][ci] ? "alert" : "quiet"} ${flip ? "flip" : ""}`}>
+                    {cells[ri][ci] ? "Alert" : "No alert"}{flip ? " ◂ changes here" : ""}</td>;
+                })}
+              </tr>))}
+            </tbody>
+          </table>
+          <ul>{cols.map((c, ci) => { const t = flipSentence(rows, cells, ci, `${columnLabel(g.column_field)} ${c.label}`); return t ? <li key={ci}>{t}</li> : null; })}</ul>
+          {held.length > 0 && <p className="muted">Other conditions held at: {held.map(([k, v]) => `${k.replace("txn.", "")} = ${v}`).join(", ")}.</p>}
+          <p className="muted">{g.note}.</p>
+        </div>);
+    }}</Show>
+  );
+}
+
 function Obligations({ id }: { id: string }) {
   const s = useLoad(() => api.obligations(id), [id]);
   return (
@@ -431,6 +469,7 @@ function Decision({ id, info, onDone }: { id: string; info: Json; onDone: () => 
     <div className="card">
       <h3>Human approval gate {info.stage === "PendingApproval" && <span className="chip human">Awaiting approval</span>}</h3>
       <ApprovalSummary id={id} rule={info.rule} />
+      <LimitsGrid id={id} rule={info.rule} />
       <p>You are approving exactly this content: <code>{info.rule.rule_hash}</code></p>
       <textarea aria-label="Comment" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Comment (kept in the audit trail)" />
       <p>
