@@ -9,7 +9,7 @@ import { diffRows, jsonLines } from "./linediff";
 import { SETTLED, STEPS, STEP_TAB, stepStates } from "./pipeline";
 import { msUntilRefresh, NOTICE_KEY, SESSION_ENDED, tokenExpiry, tokenUsername } from "./session";
 
-const TABS = ["Evidence", "Lineage", "Impact", "Diff", "Obligations", "Decision", "Rollout", "Audit"] as const;
+const TABS = ["Evidence", "Lineage", "Impact", "Difference", "Obligations", "Decision", "Rollout", "Audit"] as const;
 type Tab = (typeof TABS)[number];
 
 function useLoad<T>(fn: () => Promise<T>, deps: unknown[]) {
@@ -247,7 +247,7 @@ function CaseView({ id }: { id: string }) {
           {tab === "Evidence" && <Evidence id={id} />}
           {tab === "Lineage" && <Lineage lineage={c.lineage} />}
           {tab === "Impact" && (c.rule ? <Impact id={id} rule={c.rule} /> : <p className="muted">No rule drafted.</p>)}
-          {tab === "Diff" && <DiffView id={id} />}
+          {tab === "Difference" && <DiffView id={id} />}
           {tab === "Obligations" && <Obligations id={id} />}
           {tab === "Decision" && <Decision id={id} info={c} onDone={() => setRev((r) => r + 1)} />}
           {tab === "Rollout" && <Rollout id={id} />}
@@ -360,7 +360,7 @@ function DiffView({ id }: { id: string }) {
       </div>)}
     <Show s={s}>{(p) => p.diff ? (
       <div className="card">
-        <h3>Diff vs previous version</h3>
+        <h3>Difference vs previous version</h3>
         <p>v{p.diff.before.version} → v{p.diff.after.version}</p>
         <p>{p.diff.semantic_summary}</p>
         <p>Changed fields: {p.diff.changed_fields.map((f: string) => <code key={f}>{f} </code>)}</p>

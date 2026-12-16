@@ -28,4 +28,4 @@ export function stepStates(stage: string | undefined): StepState[] {
 }
 
 // the console tab that shows what each step produced
-export const STEP_TAB: (string | null)[] = [null, "Evidence", "Obligations", "Obligations", "Diff", "Evidence", "Impact", "Impact", "Decision", "Audit"];
+export const STEP_TAB: (string | null)[] = [null, "Evidence", "Obligations", "Obligations", "Difference", "Evidence", "Impact", "Impact", "Decision", "Audit"];
