@@ -86,3 +86,25 @@ button.wide { width: 100%; padding: 11px 12px; font-size: 15px; }
 .login-notice { background: var(--warn); color: #6b4a00; border: 1px solid #ecd172; padding: 8px 10px; border-radius: 6px; }
 .login-error { background: var(--bad-soft); color: #8a1f1f; border: 1px solid #e8aaa5; padding: 8px 10px; border-radius: 6px; }
 .login-help { font-size: 12.5px; color: var(--muted); margin: 16px 0 0; }
+/* clickable steps */
+.step { padding: 0; }
+.step-btn { all: unset; box-sizing: border-box; width: 100%; padding: 7px 10px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; border-radius: 6px; }
+.step-btn:disabled { cursor: default; } .step-btn:focus-visible { outline: 2px solid var(--teal); }
+.step:has(.step-btn:not(:disabled):hover) { background: #fff; }
+.step.current { background: #fff; box-shadow: 0 0 0 2px var(--navy); opacity: 1; }
+.step.running { background: #fff; opacity: 1; box-shadow: 0 0 0 3px #bfe3de; }
+.step-mark.running { color: var(--teal); animation: spin 2s linear infinite; display: inline-block; } @keyframes spin { 50% { opacity: .35; } }
+/* approval screen */
+.triple { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 8px 0 14px; }
+.triple section { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; background: #fcfefe; min-width: 0; }
+.triple h4 { margin-top: 0; }
+.clause-text { white-space: pre-wrap; } mark { background: #ffe9a8; padding: 0 2px; border-radius: 3px; }
+.conds { margin: 6px 0; padding-left: 18px; } .conds li { margin: 3px 0; }
+pre.json { background: var(--tint); border-radius: 8px; padding: 10px 12px; max-height: 220px; overflow: auto; font-size: 12.5px; margin: 8px 0 0; }
+.cond-row { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; text-align: left; background: var(--tint); }
+.cond-row span { color: var(--teal); white-space: nowrap; }
+/* clause modal */
+.modal-back { position: fixed; inset: 0; background: rgba(15, 40, 48, .55); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 50; }
+.modal { background: #fff; border-radius: 12px; width: min(1000px, 100%); max-height: 90vh; overflow: auto; padding: 18px 22px; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.split { display: grid; grid-template-columns: 1fr 1.2fr; gap: 18px; } @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }

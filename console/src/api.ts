@@ -48,6 +48,7 @@ export const api = {
   me: () => call("GET", "/me"),
   cases: () => call<{ cases: Json[] }>("GET", "/cases"),
   caseInfo: (id: string) => call("GET", `/cases/${id}`),
+  ruleSource: (id: string) => call("GET", `/cases/${id}/rule`),
   pack: (id: string) => call("GET", `/cases/${id}/pack`),
   obligations: (id: string) => call<{ obligations: Json[] }>("GET", `/cases/${id}/obligations`),
   impact: (id: string, rule: Json) =>

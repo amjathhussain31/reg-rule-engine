@@ -6,7 +6,10 @@ export const STEPS: { name: string; actor: Actor }[] = [
   { name: "Backtest", actor: "CODE" }, { name: "Impact", actor: "CODE" }, { name: "Approval", actor: "HUMAN" },
   { name: "Audit", actor: "CODE" },
 ];
-export type StepState = "done" | "waiting" | "pending" | "stopped";
+export type StepState = "done" | "running" | "waiting" | "pending" | "stopped";
+
+// stages after which nothing runs by itself any more (a person acts, or the case ended)
+export const SETTLED = new Set(["PendingApproval", "Approved", "Rejected", "NotApplicable", "NoRuleDrafted", "NoObligations", "Failed"]);
 
 // how many steps are finished at each case stage (workflow stage names)
 const DONE: Record<string, number> = {
@@ -19,7 +22,10 @@ export function stepStates(stage: string | undefined): StepState[] {
   const done = stage && stage in DONE ? DONE[stage] : 1;
   return STEPS.map((_, i) => {
     if (i < done) return "done";
-    if (i === done) return stage === "PendingApproval" ? "waiting" : "pending";
+    if (i === done) return stage === "PendingApproval" ? "waiting" : stage && SETTLED.has(stage) ? "pending" : "running";
     return "pending";
   });
 }
+
+// the console tab that shows what each step produced
+export const STEP_TAB: (string | null)[] = [null, "Evidence", "Obligations", "Obligations", "Diff", "Evidence", "Impact", "Impact", "Decision", "Audit"];

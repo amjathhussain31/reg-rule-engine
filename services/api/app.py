@@ -225,6 +225,34 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
             out["lineage"] = registry.lineage(RuleRef(**st["rule"])).model_dump(mode="json")
         return out
 
+    @app.get("/cases/{case_id}/rule")
+    async def rule_source(case_id: str, authorization: str | None = Header(default=None)):
+        """The drafted rule, the clause it came from and the quoted obligation text, for the console's approval screen
+        and clause view. The clause text follows the same label and role rules as the obligations list."""
+        p = who(authorization)
+        if (g := guard(p, "analyst", "approver", "auditor")) is not None:
+            return g
+        try:
+            st = port.status(case_id)
+            if not st.get("rule"):
+                return _err(404, "NotFound", "no rule drafted for this case")
+            body = registry.get_rule_version(RuleRef(**st["rule"]))
+            ob_id = (body.get("provenance") or {}).get("obligation")
+            ob = registry.get_obligations([ob_id])[0] if ob_id else None
+            clause = None
+            show_text = ob is not None and readable(f"obligation:{ob.id}") and p.roles != frozenset({"auditor"})
+            if ob is not None:
+                c = registry.get_clause(ob.clause_id)
+                clause = {"id": c.id, "page": c.page, "path": c.path, "circular_id": c.circular_id,
+                          "text": c.text if show_text else None}
+        except Exception as e:  # noqa: BLE001
+            return mapped(e)
+        return {"rule": {"id": body.get("id"), "version": body.get("version"), "when": body.get("when"),
+                         "action": body.get("action"), "rationale": body.get("rationale"),
+                         "rule_hash": st["rule"].get("rule_hash")},
+                "obligation_id": ob_id, "clause": clause,
+                "span": ob.span_text if ob is not None and show_text else None}
+
     @app.get("/cases/{case_id}/obligations")
     async def obligations(case_id: str, authorization: str | None = Header(default=None)):
         p = who(authorization)

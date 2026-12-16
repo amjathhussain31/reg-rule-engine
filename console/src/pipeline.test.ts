@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STEPS, stepStates } from "./pipeline";
+import { STEPS, STEP_TAB, stepStates } from "./pipeline";
 
 describe("pipeline strip", () => {
   it("has ten steps and a human at upload and approval", () => {
@@ -17,5 +17,15 @@ describe("pipeline strip", () => {
     const n = stepStates("NotApplicable");
     expect(n[2]).toBe("stopped");
     expect(n[0]).toBe("done");
+  });
+  it("a case still being processed shows its next step as running, so the strip can show a clock", () => {
+    const s = stepStates("ApplicabilityChecked");
+    expect(s.slice(0, 2)).toEqual(["done", "done"]);
+    expect(s[2]).toBe("running");
+    expect(s[3]).toBe("pending");
+  });
+  it("every step except upload opens a tab", () => {
+    expect(STEP_TAB).toHaveLength(10);
+    expect(STEP_TAB.filter((t) => t === null)).toHaveLength(1);
   });
 });

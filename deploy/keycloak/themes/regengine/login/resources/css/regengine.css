@@ -33,3 +33,18 @@ html, body, .pf-v5-c-login {
 .pf-v5-c-login__footer { color: #dbe4ff; }
 .pf-v5-c-login__footer a { color: #fff; }
 .pf-v5-c-alert.pf-m-danger { border-radius: 6px; }
+
+/* Always a light card, whatever the browser prefers: labels, text and fields must stay readable on white. */
+:root, .pf-v5-theme-dark { color-scheme: light; }
+.pf-v5-c-login__main, .pf-v5-c-login__main-body, .pf-v5-c-login__main-header, .pf-v5-c-login__main-footer {
+  background: #fff !important; color: #14272e !important;
+}
+.pf-v5-c-login__main label, .pf-v5-c-form__label, .pf-v5-c-form__label-text, #kc-page-title, .pf-v5-c-login__main h1,
+.pf-v5-c-login__main p, .pf-v5-c-login__main span, .pf-v5-c-check__label { color: #14272e !important; }
+.pf-v5-c-form-control, .pf-v5-c-form-control input, .pf-v5-c-form-control select, .pf-v5-c-input-group .pf-v5-c-button {
+  background: #fff !important; color: #14272e !important; border-color: #b7c6ca !important;
+}
+.pf-v5-c-form-control input:focus { outline: 2px solid #1d8a7e; }
+.pf-v5-c-form-control::after, .pf-v5-c-form-control::before { border-color: #b7c6ca !important; }
+.pf-v5-c-login__main a { color: #1d8a7e !important; }
+.pf-v5-c-button.pf-m-primary, .pf-v5-c-button.pf-m-primary span { background-color: #1d8a7e !important; color: #fff !important; }

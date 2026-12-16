@@ -4,7 +4,8 @@ import { finishLogin, logoutUrl, refreshAccessToken, startLogin } from "./oidc";
 
 setRefresher(refreshAccessToken);
 import { barWidth, deploymentLabel, pct, shortHash } from "./format";
-import { STEPS, stepStates } from "./pipeline";
+import { splitConditions, plain } from "./conditions";
+import { SETTLED, STEPS, STEP_TAB, stepStates } from "./pipeline";
 import { msUntilRefresh, NOTICE_KEY, SESSION_ENDED, tokenExpiry, tokenUsername } from "./session";
 
 const TABS = ["Evidence", "Lineage", "Impact", "Diff", "Obligations", "Decision", "Rollout", "Audit"] as const;
@@ -63,7 +64,6 @@ export function App() {
           <h1>Live Rule Engine</h1>
           <span className="tagline">AI drafts · Code validates · A human decides</span>
         </div>
-        <span className="chip synthetic" title="The backtest records and the rollout traffic are generated, not bank data">Synthetic data</span>
         <span className="spacer" />
         <button onClick={() => setCaseId(null)}>Review queue</button>
         <Profile />
@@ -213,12 +213,19 @@ function CaseView({ id }: { id: string }) {
   const [tab, setTab] = useState<Tab>("Evidence");
   const [rev, setRev] = useState(0);
   const info = useLoad(() => api.caseInfo(id), [id, rev]);
+  // while the workflow is still running, look again every 3 s so the strip moves by itself
+  const stage = (info.data as Json | null)?.stage as string | undefined;
+  useEffect(() => {
+    if (!stage || SETTLED.has(stage)) return;
+    const t = window.setInterval(() => setRev((r) => r + 1), 3000);
+    return () => window.clearInterval(t);
+  }, [stage]);
   // what the system did with the rule after approval; analysts may not read rollouts (403): then show nothing extra
   const dep = useLoad(() => api.rollout(id).then((r) => ({ r })).catch((e: ApiError) => ({ r: null, denied: e.status === 403 })),
     [id, rev, tab]);
   return (
     <>
-      <Show s={info}>{(c) => <Stepper stage={c.stage} />}</Show>
+      <Show s={info}>{(c) => <Stepper stage={c.stage} onStep={(t) => setTab(t as Tab)} current={tab} />}</Show>
       <div className="card">
         <h2>Case {id}</h2>
         <Show s={info}>{(c) => (
@@ -250,15 +257,24 @@ function CaseView({ id }: { id: string }) {
   );
 }
 
-function Stepper({ stage }: { stage: string }) {
+function Stepper({ stage, onStep, current }: { stage: string; onStep: (tab: string) => void; current: string }) {
   const states = stepStates(stage);
+  const mark = (x: string) => (x === "done" ? "✓" : x === "waiting" || x === "running" ? "⏱" : x === "stopped" ? "–" : "");
+  const meta = (x: string) => (x === "waiting" ? "Paused" : x === "running" ? "Running…" : x === "pending" ? "Pending" : x === "stopped" ? "Skipped" : "Done");
   return (
     <ol className="stepper" aria-label="Pipeline">
-      {STEPS.map((st, i) => (
-        <li key={st.name} className={`step ${st.actor.toLowerCase()} ${states[i]}`} aria-current={states[i] === "waiting" ? "step" : undefined}>
-          <span className="step-name">{i + 1}. {st.name} <span className="step-mark">{states[i] === "done" ? "✓" : states[i] === "waiting" ? "⏱" : states[i] === "stopped" ? "–" : ""}</span></span>
-          <span className="step-meta"><b>{st.actor}</b> {states[i] === "waiting" ? "Paused" : states[i] === "pending" ? "Pending" : states[i] === "stopped" ? "Skipped" : "Done"}</span>
-        </li>))}
+      {STEPS.map((st, i) => {
+        const tab = STEP_TAB[i];
+        return (
+          <li key={st.name} className={`step ${st.actor.toLowerCase()} ${states[i]} ${tab === current ? "current" : ""}`}
+            aria-current={states[i] === "waiting" || states[i] === "running" ? "step" : undefined}>
+            <button className="step-btn" disabled={!tab} onClick={() => tab && onStep(tab)}
+              aria-label={`${i + 1}. ${st.name}: ${meta(states[i])}${tab ? `, open ${tab}` : ""}`}>
+              <span className="step-name">{i + 1}. {st.name} <span className={`step-mark ${states[i]}`}>{mark(states[i])}</span></span>
+              <span className="step-meta"><b>{st.actor}</b> {meta(states[i])}</span>
+            </button>
+          </li>);
+      })}
     </ol>
   );
 }
@@ -307,9 +323,9 @@ function Impact({ id, rule }: { id: string; rule: Json }) {
   return (
     <Show s={s}>{(r) => (
       <div className="card">
-        <h3>Backtest impact <span className="chip synthetic">Synthetic data</span></h3>
+        <h3>Backtest impact</h3>
         <div className="kpis">
-          <div className="kpi"><span>Records replayed</span><b>{r.records}</b><small>synthetic dataset</small></div>
+          <div className="kpi"><span>Records replayed</span><b>{r.records}</b><small>replayed records</small></div>
           <div className="kpi"><span>Alerts fired</span><b>{r.fires}</b><small>{pct(r.fire_rate)} of records</small></div>
           {r.delta_vs_current && <div className="kpi"><span>Change vs current rule</span><b>{r.delta_vs_current.fires_delta >= 0 ? "+" : ""}{r.delta_vs_current.fires_delta}</b><small>alerts</small></div>}
           <div className="kpi good"><span>Guardrail flags</span><b>{r.guardrail_flags.length}</b><small>{r.guardrail_flags.length ? "review before approving" : "none raised"}</small></div>
@@ -329,7 +345,18 @@ function Impact({ id, rule }: { id: string; rule: Json }) {
 
 function DiffView({ id }: { id: string }) {
   const s = useLoad(() => api.pack(id), [id]);
+  const src = useLoad(() => api.ruleSource(id), [id]);
+  const [open, setOpen] = useState<string | null>(null);
+  const r = src.data as Json | null;
   return (
+    <>
+    {r && (
+      <div className="card">
+        <h3>Rule conditions <span className="muted">(click one to see the clause it came from)</span></h3>
+        {splitConditions(r.rule.when).map((c) => (
+          <button key={c} className="cond-row" onClick={() => setOpen(c)}><code>{c}</code><span>View clause</span></button>))}
+        {open !== null && <ClauseModal src={r} condition={open} onClose={() => setOpen(null)} />}
+      </div>)}
     <Show s={s}>{(p) => p.diff ? (
       <div className="card">
         <h3>Diff vs previous version</h3>
@@ -339,6 +366,7 @@ function DiffView({ id }: { id: string }) {
         {p.diff.conflicts.length > 0 && <><h4>Potential conflicts</h4><ul>{p.diff.conflicts.map((c: string) => <li key={c}>{c}</li>)}</ul></>}
       </div>) : <p className="muted">New rule: nothing to compare with.</p>}
     </Show>
+    </>
   );
 }
 
@@ -377,7 +405,8 @@ function Decision({ id, info, onDone }: { id: string; info: Json; onDone: () => 
   const enabled = info.stage === "PendingApproval";
   return (
     <div className="card">
-      <h3>Decision</h3>
+      <h3>Human approval gate {info.stage === "PendingApproval" && <span className="chip human">Awaiting approval</span>}</h3>
+      <ApprovalSummary id={id} rule={info.rule} />
       <p>You are approving exactly this content: <code>{info.rule.rule_hash}</code></p>
       <textarea aria-label="Comment" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Comment (kept in the audit trail)" />
       <p>
@@ -389,6 +418,75 @@ function Decision({ id, info, onDone }: { id: string; info: Json; onDone: () => 
       {msg && <p role="status" className={msg.ok ? "ok" : "err"}>{msg.text}</p>}
       <p className="muted">The server refuses a decision from the requester or the author, and on a different rule hash.</p>
       {info.stage === "Approved" && <Release id={id} info={info} />}
+    </div>
+  );
+}
+
+/** Source clause, rule change and backtest side by side: what the reviewer needs to decide. */
+function ApprovalSummary({ id, rule }: { id: string; rule: Json }) {
+  const src = useLoad(() => api.ruleSource(id), [id, rule.rule_hash]);
+  const imp = useLoad(() => api.impact(id, rule), [id, rule.rule_hash]);
+  const [open, setOpen] = useState<string | null>(null);
+  const r = src.data as Json | null;
+  const i = imp.data as Json | null;
+  return (
+    <div className="triple">
+      <section>
+        <h4>1. Source clause</h4>
+        {src.error && <p className="err">{src.error}</p>}
+        {r?.clause && <p className="muted">{r.clause.id}{r.clause.page ? ` · page ${r.clause.page}` : ""}</p>}
+        {r?.clause?.text ? <p className="clause-text">{r.clause.text}</p> : r && <p className="muted">Clause text is not shown for your role or label.</p>}
+        {r?.clause?.text && <button onClick={() => setOpen(r.rule.when)}>Highlight in clause</button>}
+      </section>
+      <section>
+        <h4>2. Rule change ({r?.rule.id} v{r?.rule.version})</h4>
+        {r && <><p>{r.rule.rationale}</p>
+          <ul className="conds">{splitConditions(r.rule.when).map((c) => <li key={c}><span>{plain(c)}</span></li>)}</ul>
+          <pre className="json">{JSON.stringify({ when: r.rule.when, then: r.rule.action }, null, 2)}</pre></>}
+      </section>
+      <section>
+        <h4>3. Backtest &amp; impact</h4>
+        {i ? <><p><b>{i.fires}</b> of {i.records} records fire ({pct(i.fire_rate)})</p>
+          {i.delta_vs_current && <p className="muted">vs current rule: {i.delta_vs_current.fires_delta >= 0 ? "+" : ""}{i.delta_vs_current.fires_delta} alerts</p>}
+          {i.guardrail_flags.length > 0 && <p className="err">Guardrail flags: {i.guardrail_flags.join(", ")}</p>}
+          <p className="muted">Pinned: engine <code>{i.engine_version}</code>, snapshot <code>{shortHash(i.snapshot_hash)}</code></p></> : <p className="muted">Loading…</p>}
+      </section>
+      {open !== null && r && <ClauseModal src={r} condition={open} onClose={() => setOpen(null)} />}
+    </div>
+  );
+}
+
+/** The clause behind a rule, with the quoted obligation text marked. */
+function ClauseModal({ src, condition, onClose }: { src: Json; condition: string; onClose: () => void }) {
+  const text: string = src.clause?.text ?? "";
+  const span: string | null = src.span;
+  const at = span ? text.indexOf(span) : -1;
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Source clause" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head"><h3>Source clause: {src.clause?.id}</h3><button onClick={onClose}>Close</button></div>
+        <div className="split">
+          <div>
+            <p className="muted">{src.clause?.circular_id}{src.clause?.page ? ` · page ${src.clause.page}` : ""}</p>
+            <h4>Rule condition</h4>
+            <pre className="json">{condition}</pre>
+            <h4>In plain words</h4>
+            <ul className="conds">{splitConditions(condition).map((c) => <li key={c}><span>{plain(c)}</span></li>)}</ul>
+          </div>
+          <div>
+            <h4>Clause text (the quoted obligation is marked)</h4>
+            <p className="clause-text">
+              {at >= 0 ? <>{text.slice(0, at)}<mark>{span}</mark>{text.slice(at + (span as string).length)}</> : text}
+            </p>
+            <p className="muted">The page image of the circular is not shown here; this is the text extracted from it.</p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
