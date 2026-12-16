@@ -271,7 +271,7 @@ function Stepper({ stage, onStep, current }: { stage: string; onStep: (tab: stri
             <button className="step-btn" disabled={!tab} onClick={() => tab && onStep(tab)}
               aria-label={`${i + 1}. ${st.name}: ${meta(states[i])}${tab ? `, open ${tab}` : ""}`}>
               <span className="step-name">{i + 1}. {st.name} <span className={`step-mark ${states[i]}`}>{mark(states[i])}</span></span>
-              <span className="step-meta"><b>{st.actor}</b> {meta(states[i])}</span>
+              <span className="step-meta">{meta(states[i])}</span>
             </button>
           </li>);
       })}
@@ -552,7 +552,7 @@ function AuditView({ id }: { id: string }) {
             <li key={i} className={`tl ${kind}`}>
               <span className="tl-icon" aria-hidden="true">{kind === "ai" ? "AI" : kind === "code" ? "</>" : "H"}</span>
               <div className="tl-body">
-                <div className="tl-head"><b>{e.action}</b> <span className={`chip ${kind}`}>{kind.toUpperCase()} · {e.actor}</span><span className="tl-ts">{e.ts}</span></div>
+                <div className="tl-head"><b>{e.action}</b> <span className={`chip ${kind}`}>{e.actor}</span><span className="tl-ts">{e.ts}</span></div>
                 <div className="muted"><code>{e.object_ref}</code></div>
               </div>
             </li>);
