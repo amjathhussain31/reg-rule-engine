@@ -3,7 +3,7 @@ import { api, ApiError, hasToken, Json, newKey, setRefresher, setToken } from ".
 import { finishLogin, logoutUrl, refreshAccessToken, startLogin } from "./oidc";
 
 setRefresher(refreshAccessToken);
-import { barWidth, pct, shortHash } from "./format";
+import { barWidth, deploymentLabel, pct, shortHash } from "./format";
 
 const TABS = ["Evidence", "Lineage", "Impact", "Diff", "Obligations", "Decision", "Rollout", "Audit"] as const;
 type Tab = (typeof TABS)[number];
@@ -151,13 +151,19 @@ function CaseView({ id }: { id: string }) {
   const [tab, setTab] = useState<Tab>("Evidence");
   const [rev, setRev] = useState(0);
   const info = useLoad(() => api.caseInfo(id), [id, rev]);
+  // what the system did with the rule after approval; analysts may not read rollouts (403): then show nothing extra
+  const dep = useLoad(() => api.rollout(id).then((r) => ({ r })).catch((e: ApiError) => ({ r: null, denied: e.status === 403 })),
+    [id, rev, tab]);
   return (
     <>
       <div className="card">
         <h2>Case {id}</h2>
         <Show s={info}>{(c) => (
           <p>
-            Stage <b data-testid="stage">{c.stage}</b> · circular {c.circular_id} · risk tier {c.risk_tier ?? "-"}
+            Stage <b data-testid="stage">{c.stage}</b>
+            {dep.data && !(dep.data as Json).denied && deploymentLabel((dep.data as Json).r, c.stage === "Approved") &&
+              <> · Deployment <b data-testid="deployment">{deploymentLabel((dep.data as Json).r, c.stage === "Approved")}</b></>}
+            {" "}· circular {c.circular_id} · risk tier {c.risk_tier ?? "-"}
             {c.rule && <> · rule <code>{c.rule.rule_id}</code> v{c.rule.version} <code>{shortHash(c.rule.rule_hash)}</code></>}
           </p>)}
         </Show>

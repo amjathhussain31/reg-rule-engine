@@ -16,3 +16,19 @@ export function barWidth(part: number, whole: number): number {
 export function shortHash(h: string): string {
   return h.length > 18 ? h.slice(0, 14) + "…" + h.slice(-4) : h;
 }
+
+/** Where the rule is in the world, in words. `r` = the rollout status, or null when there is none yet. The decision
+ * stage ("Approved") says only that people approved; this says what the system then did with the rule. */
+export function deploymentLabel(r: { state?: string; stage?: string; history?: string[] } | null, approved: boolean): string | null {
+  if (!r) return approved ? "not deployed" : null;
+  const at = r.stage ? ` at ${r.stage}` : "";
+  switch (r.state) {
+    case "running": return `rolling out${at}`;
+    case "completed": return "live";
+    case "halted": return `halted${at}`;
+    case "rolled_back": return `rolled back${at}`;
+    case "abandoned": return `abandoned${at}`;
+    case "failed": return `rollout failed${at}`;
+    default: return r.state ?? null;
+  }
+}

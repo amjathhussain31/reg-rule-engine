@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barWidth, pct, shortHash } from "./format";
+import { barWidth, deploymentLabel, pct, shortHash } from "./format";
 
 describe("format", () => {
   it("shows decimal strings as percentages without float maths", () => {
@@ -19,5 +19,17 @@ describe("format", () => {
   it("shortens hashes", () => {
     expect(shortHash("sha256:" + "a".repeat(64))).toMatch(/^sha256:aaaaaaa…aaaa$/);
     expect(shortHash("abc")).toBe("abc");
+  });
+});
+
+describe("deploymentLabel", () => {
+  it("says what happened to the rule after approval", () => {
+    expect(deploymentLabel(null, true)).toBe("not deployed");
+    expect(deploymentLabel(null, false)).toBeNull();
+    expect(deploymentLabel({ state: "running", stage: "canary-10" }, true)).toBe("rolling out at canary-10");
+    expect(deploymentLabel({ state: "completed", stage: "live" }, true)).toBe("live");
+    expect(deploymentLabel({ state: "rolled_back", stage: "canary-10" }, true)).toBe("rolled back at canary-10");
+    expect(deploymentLabel({ state: "halted", stage: "canary-1" }, true)).toBe("halted at canary-1");
+    expect(deploymentLabel({ state: "abandoned" }, true)).toBe("abandoned");
   });
 });
