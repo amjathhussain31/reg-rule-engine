@@ -1,0 +1,35 @@
+/* Live Rule Engine sign-in: same palette as the console (dark navy, blue accent), a card, a logo mark. */
+:root {
+  --re-navy: #123b47;
+  --re-navy-2: #0f4c5c;
+  --re-blue: #1d8a7e;
+  --pf-v5-global--primary-color--100: var(--re-blue);
+  --pf-v5-global--primary-color--200: #167368;
+  --pf-v5-global--link--Color: var(--re-blue);
+  --pf-v5-global--link--Color--hover: #167368;
+  --pf-v5-global--BorderRadius--sm: 6px;
+}
+html, body, .pf-v5-c-login {
+  background: linear-gradient(160deg, var(--re-navy) 0%, var(--re-navy-2) 55%, var(--re-blue) 140%) !important;
+  background-attachment: fixed !important;
+}
+.pf-v5-c-login__container { align-content: center; }
+.pf-v5-c-login__main {
+  background: #fff; border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); overflow: hidden;
+}
+.pf-v5-c-login__main-header { padding-top: 8px; }
+#kc-header-wrapper {
+  color: #fff; text-align: center; font-size: 22px; font-weight: 600; letter-spacing: .2px; padding-bottom: 8px;
+}
+#kc-header-wrapper::before {
+  content: "L"; display: flex; width: 52px; height: 52px; margin: 0 auto 12px; border-radius: 13px;
+  background: var(--re-blue); color: #fff; font-size: 28px; font-weight: 700; align-items: center; justify-content: center;
+  box-shadow: 0 4px 14px rgba(29, 138, 126, .5);
+}
+#kc-page-title { font-size: 20px; }
+.pf-v5-c-button.pf-m-primary { background-color: var(--re-blue); border-radius: 6px; padding-top: 10px; padding-bottom: 10px; }
+.pf-v5-c-button.pf-m-primary:hover { background-color: #167368; }
+.pf-v5-c-form-control { border-radius: 6px; }
+.pf-v5-c-login__footer { color: #dbe4ff; }
+.pf-v5-c-login__footer a { color: #fff; }
+.pf-v5-c-alert.pf-m-danger { border-radius: 6px; }

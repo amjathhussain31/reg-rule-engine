@@ -4,6 +4,8 @@ import { finishLogin, logoutUrl, refreshAccessToken, startLogin } from "./oidc";
 
 setRefresher(refreshAccessToken);
 import { barWidth, deploymentLabel, pct, shortHash } from "./format";
+import { STEPS, stepStates } from "./pipeline";
+import { msUntilRefresh, NOTICE_KEY, SESSION_ENDED, tokenExpiry, tokenUsername } from "./session";
 
 const TABS = ["Evidence", "Lineage", "Impact", "Diff", "Obligations", "Decision", "Rollout", "Audit"] as const;
 type Tab = (typeof TABS)[number];
@@ -30,12 +32,41 @@ function Show<T>({ s, children }: { s: { data: T | null; error: string | null };
 export function App() {
   const [authed, setAuthed] = useState(hasToken());
   const [caseId, setCaseId] = useState<string | null>(null);
+  // Keep the sign-in alive: renew the access token before it ends and when the tab wakes up; only an ended Keycloak
+  // session (signed out elsewhere, or idle past the realm's limit) sends the person back to the sign-in page.
+  useEffect(() => {
+    if (!authed) return;
+    let timer: number | undefined;
+    const end = () => { setToken(""); sessionStorage.setItem(NOTICE_KEY, SESSION_ENDED); setAuthed(false); };
+    const renew = async () => {
+      const t = await refreshAccessToken();
+      if (t) { setToken(t); schedule(); } else end();
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(renew, msUntilRefresh(tokenExpiry(sessionStorage.getItem("token") ?? ""), Date.now()));
+    };
+    const wake = () => {
+      if (document.visibilityState !== "visible") return;
+      const exp = tokenExpiry(sessionStorage.getItem("token") ?? "");
+      if (exp === null || exp - Date.now() < 90_000) renew(); else schedule();
+    };
+    schedule();
+    document.addEventListener("visibilitychange", wake);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", wake); };
+  }, [authed]);
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
   return (
     <>
       <header>
-        <h1>Rule approval console</h1>
+        <div className="brand">
+          <h1>Live Rule Engine</h1>
+          <span className="tagline">AI drafts · Code validates · A human decides</span>
+        </div>
+        <span className="chip synthetic" title="The backtest records and the rollout traffic are generated, not bank data">Synthetic data</span>
+        <span className="spacer" />
         <button onClick={() => setCaseId(null)}>Review queue</button>
+        <Profile />
         <button onClick={() => { setToken(""); window.location.assign(logoutUrl()); }}>Sign out</button>
       </header>
       <main>{caseId ? <CaseView id={caseId} /> : <Queue open={setCaseId} />}</main>
@@ -43,8 +74,29 @@ export function App() {
   );
 }
 
+/** Who you are and which roles count in this session (from the API, not from the token the browser holds). */
+function Profile() {
+  const s = useLoad(() => api.me(), []);
+  const name = (s.data as Json | null)?.username ?? tokenUsername(sessionStorage.getItem("token") ?? "") ?? "signed in";
+  const d = s.data as Json | null;
+  return (
+    <div className="profile" data-testid="profile" title={d ? `subject ${d.subject}` : undefined}>
+      <span className="who">{name}</span>
+      {d && d.roles.length === 0 && <span className="pill role none">no role</span>}
+      {d && (d.roles as string[]).map((r) => <span key={r} className={`pill role ${r}`}>{r}</span>)}
+      {d && (d.inactive_roles as string[]).map((r) => (
+        <span key={r} className="pill role inactive"
+          title="You hold this role, but this session has no one-time code. Sign out and sign in again with your authenticator code.">
+          {r} (inactive: no one-time code)
+        </span>))}
+      {s.error && <span className="muted">roles unavailable</span>}
+    </div>
+  );
+}
+
 function Login({ onDone }: { onDone: () => void }) {
   const [err, setErr] = useState<string | null>(null);
+  const [notice] = useState(() => { const n = sessionStorage.getItem(NOTICE_KEY); sessionStorage.removeItem(NOTICE_KEY); return n; });
   const [busy, setBusy] = useState(() => new URLSearchParams(window.location.search).has("code"));
   useEffect(() => {
     finishLogin()
@@ -53,15 +105,25 @@ function Login({ onDone }: { onDone: () => void }) {
       .finally(() => setBusy(false));
   }, []);
   return (
-    <main>
-      <div className="card">
-        <h2>Sign in</h2>
-        <p className="muted">You sign in at the identity provider (Keycloak). Approvers also enter a one-time code.</p>
-        <button className="primary" onClick={() => startLogin()} disabled={busy}>{busy ? "Signing in..." : "Sign in with Keycloak"}</button>
-        {err && <p className="err" role="alert">{err}</p>}
+    <div className="login-page">
+      <div className="login-card">
+        <div className="login-brand">
+          <div className="login-logo" aria-hidden="true">L</div>
+          <h1>Live Rule Engine</h1>
+          <p className="muted">Regulatory circular to live rule: review, approve, roll out, roll back.</p>
+        </div>
+        {notice && <p className="login-notice" role="status">{notice}</p>}
+        {err && <p className="login-error" role="alert">{err}</p>}
+        <button className="primary wide" onClick={() => startLogin()} disabled={busy}>
+          {busy ? "Signing in..." : "Sign in"}
+        </button>
+        <p className="login-help">
+          You sign in on the bank's identity service. <b>Approvers</b> also enter a one-time code from their
+          authenticator app. Your role (<b>analyst</b>, <b>approver</b> or <b>auditor</b>) is shown in the top bar once you are in.
+        </p>
       </div>
       {new URLSearchParams(window.location.search).has("dev") && <DevTokenLogin onDone={onDone} />}
-    </main>
+    </div>
   );
 }
 
@@ -156,6 +218,7 @@ function CaseView({ id }: { id: string }) {
     [id, rev, tab]);
   return (
     <>
+      <Show s={info}>{(c) => <Stepper stage={c.stage} />}</Show>
       <div className="card">
         <h2>Case {id}</h2>
         <Show s={info}>{(c) => (
@@ -184,6 +247,19 @@ function CaseView({ id }: { id: string }) {
         </>)}
       </Show>
     </>
+  );
+}
+
+function Stepper({ stage }: { stage: string }) {
+  const states = stepStates(stage);
+  return (
+    <ol className="stepper" aria-label="Pipeline">
+      {STEPS.map((st, i) => (
+        <li key={st.name} className={`step ${st.actor.toLowerCase()} ${states[i]}`} aria-current={states[i] === "waiting" ? "step" : undefined}>
+          <span className="step-name">{i + 1}. {st.name} <span className="step-mark">{states[i] === "done" ? "✓" : states[i] === "waiting" ? "⏱" : states[i] === "stopped" ? "–" : ""}</span></span>
+          <span className="step-meta"><b>{st.actor}</b> {states[i] === "waiting" ? "Paused" : states[i] === "pending" ? "Pending" : states[i] === "stopped" ? "Skipped" : "Done"}</span>
+        </li>))}
+    </ol>
   );
 }
 
@@ -231,7 +307,13 @@ function Impact({ id, rule }: { id: string; rule: Json }) {
   return (
     <Show s={s}>{(r) => (
       <div className="card">
-        <h3>Backtest impact</h3>
+        <h3>Backtest impact <span className="chip synthetic">Synthetic data</span></h3>
+        <div className="kpis">
+          <div className="kpi"><span>Records replayed</span><b>{r.records}</b><small>synthetic dataset</small></div>
+          <div className="kpi"><span>Alerts fired</span><b>{r.fires}</b><small>{pct(r.fire_rate)} of records</small></div>
+          {r.delta_vs_current && <div className="kpi"><span>Change vs current rule</span><b>{r.delta_vs_current.fires_delta >= 0 ? "+" : ""}{r.delta_vs_current.fires_delta}</b><small>alerts</small></div>}
+          <div className="kpi good"><span>Guardrail flags</span><b>{r.guardrail_flags.length}</b><small>{r.guardrail_flags.length ? "review before approving" : "none raised"}</small></div>
+        </div>
         <p>{r.fires} of {r.records} records fire ({pct(r.fire_rate)})
           {r.delta_vs_current && <> · vs current rule: {r.delta_vs_current.fires_delta >= 0 ? "+" : ""}{r.delta_vs_current.fires_delta} alerts ({pct(r.delta_vs_current.fire_rate_delta)} points)</>}</p>
         <div className="bar" aria-label="fire rate"><div style={{ width: barWidth(r.fires, r.records) + "%" }} /></div>
@@ -365,7 +447,18 @@ function AuditView({ id }: { id: string }) {
     <Show s={s}>{(a) => (
       <div className="card">
         <h3>Audit trail <span className={a.verified ? "ok" : "err"}>{a.verified ? "chain verified" : "CHAIN BROKEN"}</span></h3>
-        <table><tbody>{(a.events as Json[]).map((e, i) => <tr key={i}><td>{e.ts}</td><td>{e.actor}</td><td>{e.action}</td><td>{e.object_ref}</td></tr>)}</tbody></table>
+        <ol className="timeline">{(a.events as Json[]).map((e, i) => {
+          const kind = String(e.actor).startsWith("agent:") || String(e.actor).startsWith("model") ? "ai"
+            : String(e.actor).startsWith("svc:") || String(e.actor).endsWith("-service") ? "code" : "human";
+          return (
+            <li key={i} className={`tl ${kind}`}>
+              <span className="tl-icon" aria-hidden="true">{kind === "ai" ? "AI" : kind === "code" ? "</>" : "H"}</span>
+              <div className="tl-body">
+                <div className="tl-head"><b>{e.action}</b> <span className={`chip ${kind}`}>{kind.toUpperCase()} · {e.actor}</span><span className="tl-ts">{e.ts}</span></div>
+                <div className="muted"><code>{e.object_ref}</code></div>
+              </div>
+            </li>);
+        })}</ol>
       </div>)}
     </Show>
   );

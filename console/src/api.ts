@@ -34,7 +34,8 @@ async function call<T = Json>(method: string, path: string, body?: unknown, key?
     refreshing ??= refresher().finally(() => { refreshing = null; });
     const fresh = await refreshing;
     if (fresh) { setToken(fresh); return call<T>(method, path, body, key, true); }
-    setToken("");                                       // the sign-in is over: back to the sign-in screen
+    setToken("");                                       // the sign-in is over: back to the sign-in screen, with a reason
+    sessionStorage.setItem("signin_notice", "Your session has ended (you signed out, or the sign-in expired). Please sign in again.");
     window.location.reload();
   }
   const text = await r.text();
@@ -44,6 +45,7 @@ async function call<T = Json>(method: string, path: string, body?: unknown, key?
 }
 
 export const api = {
+  me: () => call("GET", "/me"),
   cases: () => call<{ cases: Json[] }>("GET", "/cases"),
   caseInfo: (id: string) => call("GET", `/cases/${id}`),
   pack: (id: string) => call("GET", `/cases/${id}/pack`),

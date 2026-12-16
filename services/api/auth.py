@@ -26,6 +26,8 @@ class Principal:
     subject: str
     roles: frozenset[str]
     mfa: bool = False
+    username: str = ""                         # display only (preferred_username); identity is always `subject`
+    inactive: frozenset[str] = frozenset()      # roles the user holds but that do not count in this session
 
 
 class StaticTokens:
@@ -84,6 +86,9 @@ class OidcAuthenticator:
             return None
         roles = {r for r in (claims.get("realm_access") or {}).get("roles", []) if r in KNOWN_ROLES}
         mfa = bool({"otp", "mfa", "hwk"} & set(claims.get("amr") or []))
-        if not mfa:
+        inactive: set[str] = set()
+        if not mfa and "approver" in roles:
             roles.discard("approver")   # approvers must have used a second factor for THIS session
-        return Principal(sub, frozenset(roles), mfa)
+            inactive.add("approver")
+        name = claims.get("preferred_username")
+        return Principal(sub, frozenset(roles), mfa, name[:64] if isinstance(name, str) else "", frozenset(inactive))

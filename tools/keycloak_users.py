@@ -27,6 +27,12 @@ OTP_POLICY = {"otpPolicyType": "totp", "otpPolicyAlgorithm": "HmacSHA1", "otpPol
               "otpPolicyLookAheadWindow": 1, "otpPolicyInitialCounter": 0, "otpPolicyCodeReusable": False,
               "otpSupportedApplications": ["totpAppGoogleName", "totpAppMicrosoftAuthenticatorName",
                                            "totpAppFreeOTPName"]}
+# Sessions: the console used to send people back to the sign-in page after 30 idle minutes (Keycloak default) and the
+# token lived 5 minutes. A working day is 8 hours idle / 12 hours absolute, the access token 10 minutes (the console
+# refreshes it in the background before it ends). Production values are the bank's security policy to decide.
+SESSION = {"ssoSessionIdleTimeout": 28800, "ssoSessionMaxLifespan": 43200, "accessTokenLifespan": 600}
+LOOK = {"loginTheme": "regengine", "displayName": "Live Rule Engine"}     # themes: deploy/keycloak/themes/regengine
+REALM_SETTINGS = {**OTP_POLICY, **SESSION, **LOOK}
 USERS = [  # username, env var of its password, group
     ("requester", "KC_REQUESTER_PASSWORD", "analysts"),
     ("approver1", "KC_APPROVER1_PASSWORD", "approvers"),
@@ -108,10 +114,11 @@ def main() -> int:
     ensure_amr(t, c)
 
     code, realm, _ = call("GET", f"/admin/realms/{REALM}", t)
-    if code == 200 and any(realm.get(k) != v for k, v in OTP_POLICY.items()):
-        print("OTP policy repaired:", call("PUT", f"/admin/realms/{REALM}", t, {**realm, **OTP_POLICY})[0])
+    if code == 200 and any(realm.get(k) != v for k, v in REALM_SETTINGS.items()):
+        code = call("PUT", f"/admin/realms/{REALM}", t, {**realm, **REALM_SETTINGS})[0]
+        print("realm settings repaired (OTP policy, session lifetimes, login theme):", code)
     else:
-        print("OTP policy ok (6 digits, 30 s, SHA-1)")
+        print("realm settings ok (OTP 6 digits/30 s, session 8 h idle, theme regengine)")
 
     _, groups, _ = call("GET", f"/admin/realms/{REALM}/groups", t)
     gid = {g["name"]: g["id"] for g in groups}

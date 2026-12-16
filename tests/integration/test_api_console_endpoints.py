@@ -79,3 +79,12 @@ def test_the_console_html_is_never_cached_but_hashed_assets_are(tmp_path):
                               upload_root=tmp_path, console_dir=tmp_path, gates=default_gates()))
     assert c.get("/").headers["cache-control"] == "no-store"
     assert "immutable" in c.get("/assets/index-abc.js").headers["cache-control"]
+
+
+def test_me_returns_the_roles_that_count_in_this_session(api):  # noqa: F811
+    c, *_ = api
+    assert c.get("/me").status_code == 401
+    r = c.get("/me", headers=H("tok-approver")).json()
+    assert r["roles"] == ["approver"] and r["inactive_roles"] == [] and r["subject"]
+    assert c.get("/me", headers=H("tok-analyst")).json()["roles"] == ["analyst"]
+    assert c.get("/me", headers=H("tok-auditor")).json()["roles"] == ["auditor"]

@@ -147,6 +147,16 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
             return 202, {"case_id": case_id, "status": port.status(case_id)["stage"]}
         return idempotent(p, idempotency_key, run, "submit:" + _digest(body))
 
+    @app.get("/me")
+    async def me(authorization: str | None = Header(default=None)):
+        """Who the API thinks you are: the roles that COUNT in this session (an approver without a one-time code in
+        this session shows as inactive), shown in the console's profile."""
+        p = who(authorization)
+        if p is None:
+            return _err(401, "unauthenticated", "missing or invalid bearer token")
+        return {"username": getattr(p, "username", "") or None, "subject": p.subject, "roles": sorted(p.roles),
+                "inactive_roles": sorted(getattr(p, "inactive", frozenset())), "mfa": p.mfa}
+
     @app.get("/cases")
     async def cases(authorization: str | None = Header(default=None)):
         p = who(authorization)

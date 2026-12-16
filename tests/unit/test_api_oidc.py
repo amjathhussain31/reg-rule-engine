@@ -94,3 +94,11 @@ def test_realm_export_defines_the_roles_and_a_bearer_only_api_client():
     console = next(c for c in realm["clients"] if c["clientId"] == "regengine-console")
     assert console["publicClient"] and not console["implicitFlowEnabled"] and not console["directAccessGrantsEnabled"]
     assert realm["users"] == []
+
+
+def test_an_approver_without_a_one_time_code_is_reported_as_inactive_not_silently_dropped():
+    """The profile in the console shows it, so the person knows to sign in again with their authenticator code."""
+    p = auth()(token(amr=["pwd"], preferred_username="approver1"))
+    assert p.username == "approver1" and p.inactive == {"approver"} and "approver" not in p.roles
+    ok = auth()(token(preferred_username="approver1"))
+    assert ok.inactive == frozenset() and "approver" in ok.roles
