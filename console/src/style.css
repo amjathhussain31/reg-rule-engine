@@ -17,3 +17,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 code { background: #eef0f4; padding: 1px 4px; border-radius: 3px; word-break: break-all; }
 textarea { width: 100%; box-sizing: border-box; min-height: 60px; }
 blockquote { margin: 4px 0; padding-left: 10px; border-left: 3px solid #c8cdd8; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #eceff4; color: #35405a; }
+.pill.rule_drafted { background: #dff3e4; color: #1a7f37; }
+.pill.process_control { background: #e3ecfb; color: #1f4fa3; }
+.pill.not_automatable, .pill.not_drafted { background: #fdf0d5; color: #8a5a00; }
+.pill.covered { background: #e8e8ef; color: #444; }
+.pill.not_applicable { background: #f6e0e0; color: #8a1f1f; }

@@ -257,7 +257,8 @@ function Obligations({ id }: { id: string }) {
         <h3>Obligations ({d.obligations.length})</h3>
         {d.obligations.map((o) => (
           <div key={o.id}>
-            <b>{o.clause_id}</b> · {o.modality} · {o.automatable}
+            <b>{o.clause_id}</b> · {o.modality} · <span className={`pill ${o.outcome}`}>{o.outcome_label}</span>
+            <p className="muted">{o.reason}</p>
             {o.span ? <blockquote>{o.span}</blockquote> : <p className="muted">Text not shown for your role or label.</p>}
           </div>))}
       </div>)}

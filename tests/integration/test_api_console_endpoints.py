@@ -54,3 +54,15 @@ def test_oversized_bodies_are_refused_before_reading(api):  # noqa: F811
     r = c.post("/circulars", headers={**H("tok-analyst"), "Idempotency-Key": "big", "Content-Length": str(50_000_000)},
                content=b"{}")
     assert r.status_code == 413
+
+
+def test_every_obligation_shows_its_outcome_and_exactly_one_is_the_drafted_rule(api):  # noqa: F811
+    c, *_ = api
+    submit(c)
+    obs = c.get("/cases/case-1/obligations", headers=H("tok-approver")).json()["obligations"]
+    assert obs and all(o["outcome"] and o["outcome_label"] and o["reason"] for o in obs)
+    kinds = [o["outcome"] for o in obs]
+    assert kinds.count("rule_drafted") == 1
+    assert {"process_control"} & set(kinds)                      # the e-mandate circular has facility duties
+    assert all(o["outcome"] in {"rule_drafted", "process_control", "not_automatable", "not_drafted", "covered"}
+               for o in obs)

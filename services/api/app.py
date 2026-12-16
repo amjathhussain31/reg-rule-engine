@@ -16,6 +16,7 @@ from pathlib import Path
 from fastapi import FastAPI, Header, Request
 from fastapi.responses import JSONResponse
 
+from services.agents.mapper import mapping_id
 from services.contracts import errors
 from services.contracts.models import Decision, RuleRef
 from services.registry.labels import Label
@@ -26,6 +27,7 @@ _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 from .auth import Principal, StaticTokens  # noqa: E402  (Principal re-exported for callers)
 from .grants import MemoryGrants  # noqa: E402
+from .outcomes import outcome  # noqa: E402
 
 
 def _digest(body) -> str:
@@ -219,14 +221,26 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
         if (g := guard(p, "analyst", "approver", "policy_owner")) is not None:
             return g
         try:
-            ids = port.status(case_id).get("obligation_ids", [])
+            st = port.status(case_id)
+            ids = st.get("obligation_ids", [])
             obs = registry.get_obligations(ids) if ids else []
+            rule_ob = (registry.get_rule_version(RuleRef(**st["rule"])).get("provenance") or {}).get("obligation") \
+                if st.get("rule") else None
         except Exception as e:  # noqa: BLE001
             return mapped(e)
-        return {"obligations": [{"id": o.id, "clause_id": o.clause_id, "modality": o.modality, "actor": o.actor,
-                                 "automatable": o.automatable, "span_hash": o.span_hash,
-                                 "span": o.span_text if readable(f"obligation:{o.id}") else None}
-                                for o in obs]}
+        verdict = (st.get("applicability") or {}).get("verdict") if isinstance(st.get("applicability"), dict) \
+            else st.get("applicability")
+        rows = []
+        for o in obs:
+            try:
+                m = registry.get_mappings([mapping_id(o, "v1")])[0]
+            except Exception:  # noqa: BLE001  (no mapping stored for this obligation yet)
+                m = None
+            rows.append({"id": o.id, "clause_id": o.clause_id, "modality": o.modality, "actor": o.actor,
+                         "automatable": o.automatable, "span_hash": o.span_hash,
+                         "span": o.span_text if readable(f"obligation:{o.id}") else None,
+                         **outcome(o, m, rule_ob, (st.get("rule") or {}).get("rule_id"), verdict)})
+        return {"obligations": rows}
 
     @app.get("/rules/{rule_id}/versions/{version}/impact")
     async def impact(rule_id: str, version: int, case_id: str, authorization: str | None = Header(default=None)):
