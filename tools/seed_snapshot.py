@@ -17,7 +17,7 @@ from services.rules.snapshot_registration import create_and_pin
 
 
 def main() -> None:
-    sid = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("SNAPSHOT_ID", "snapshot:demo-v2")
+    sid = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("SNAPSHOT_ID", "snapshot:demo-v3")
     url, root = os.environ["DATABASE_URL"], Path(os.environ["SNAPSHOT_ROOT"])
     reg, store = PostgresRegistry(url), ParquetSnapshotStore(root)
     if sid in store.list():

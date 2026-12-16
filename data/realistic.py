@@ -10,8 +10,9 @@ Assumptions (all [A]):
 - 94 % INR; amounts log-normal around INR 900 (about 1.5 % of ordinary payments are above INR 15,000);
 - 15 % of payments run under a recurring e-mandate; of those, 12 % are large (INR 15,001 to 1,00,000: insurance
   premiums, mutual-fund subscriptions, credit-card bills) and the rest small subscriptions;
+- 10 % of the small recurring debits are over INR 15,000 (they exist in real traffic: a rule has something to find);
 - AFA was validated for 70 % of ordinary payments, 40 % of small recurring debits and 65 % of large recurring debits,
-  so a rule "recurring, above INR 15,000, no AFA" fires on roughly 0.6 % of all records.
+  so a rule "recurring, above INR 15,000, no AFA" fires on roughly 0.3 to 0.9 % of all records.
 """
 from __future__ import annotations
 
@@ -40,6 +41,8 @@ def generate_realistic(n: int, seed: int = 0, customers: int | None = None) -> l
             amount = _money(rng.uniform(15_001, 100_000))
         elif recurring:
             amount = _money(min(rng.lognormvariate(math.log(700), 0.9), 15_000))
+            if rng.random() < 0.10:          # some debits above the limit (some of them without AFA: the violations)
+                amount = _money(rng.uniform(15_001, 60_000))
         else:
             amount = _money(min(rng.lognormvariate(math.log(900), 1.3), 2_000_000))
         if recurring:
