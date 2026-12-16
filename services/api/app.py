@@ -396,5 +396,15 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
 
     if console_dir is not None and Path(console_dir).is_dir():   # the built approval console (P8), same origin
         from fastapi.staticfiles import StaticFiles
-        app.mount("/", StaticFiles(directory=str(console_dir), html=True), name="console")
+
+        class ConsoleFiles(StaticFiles):
+            """index.html names the hashed bundle; a cached copy after a rebuild points at files that no longer exist
+            (blank page). Never cache the HTML; the hashed assets can be cached forever."""
+
+            async def get_response(self, path, scope):
+                resp = await super().get_response(path, scope)
+                resp.headers["Cache-Control"] = ("public, max-age=31536000, immutable" if path.startswith("assets/")
+                                                 else "no-store")
+                return resp
+        app.mount("/", ConsoleFiles(directory=str(console_dir), html=True), name="console")
     return app

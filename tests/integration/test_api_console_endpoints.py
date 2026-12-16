@@ -66,3 +66,16 @@ def test_every_obligation_shows_its_outcome_and_exactly_one_is_the_drafted_rule(
     assert {"process_control"} & set(kinds)                      # the e-mandate circular has facility duties
     assert all(o["outcome"] in {"rule_drafted", "process_control", "not_automatable", "not_drafted", "covered"}
                for o in obs)
+
+
+def test_the_console_html_is_never_cached_but_hashed_assets_are(tmp_path):
+    """A cached index.html names a bundle a rebuild deleted: the page goes blank."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html></html>")
+    (tmp_path / "assets" / "index-abc.js").write_text("1")
+    from services.contracts.fakes.audit import InMemoryAuditLog
+    from services.contracts.fakes.registry import InMemoryRegistry
+    c = TestClient(create_app(users={}, port=None, registry=InMemoryRegistry(), audit=InMemoryAuditLog(),
+                              upload_root=tmp_path, console_dir=tmp_path, gates=default_gates()))
+    assert c.get("/").headers["cache-control"] == "no-store"
+    assert "immutable" in c.get("/assets/index-abc.js").headers["cache-control"]
