@@ -5,6 +5,7 @@ import { finishLogin, logoutUrl, refreshAccessToken, startLogin } from "./oidc";
 setRefresher(refreshAccessToken);
 import { barWidth, deploymentLabel, pct, shortHash } from "./format";
 import { splitConditions, plain } from "./conditions";
+import { diffRows, jsonLines } from "./linediff";
 import { SETTLED, STEPS, STEP_TAB, stepStates } from "./pipeline";
 import { msUntilRefresh, NOTICE_KEY, SESSION_ENDED, tokenExpiry, tokenUsername } from "./session";
 
@@ -366,7 +367,30 @@ function DiffView({ id }: { id: string }) {
         {p.diff.conflicts.length > 0 && <><h4>Potential conflicts</h4><ul>{p.diff.conflicts.map((c: string) => <li key={c}>{c}</li>)}</ul></>}
       </div>) : <p className="muted">New rule: nothing to compare with.</p>}
     </Show>
+    {r && <FullDiff src={r} />}
     </>
+  );
+}
+
+/** The full rule JSON, old version on the left and new on the right; red = removed, green = added, amber = changed. */
+function FullDiff({ src }: { src: Json }) {
+  const prev = src.previous as Json | null;
+  const rows = diffRows(prev ? jsonLines(prev) : [], jsonLines(src.full));
+  const mark = (k: string, side: "l" | "r") => (k === "same" ? " " : k === "chg" ? "~" : side === "l" ? "-" : "+");
+  return (
+    <div className="card">
+      <h3>Rule diff: previous version vs drafted rule</h3>
+      {!prev && <p className="muted">This is a new rule: there is no earlier version, so every line counts as added.</p>}
+      <div className="diff2">
+        <div className="diff-head"><b>{prev ? `Old rule ${prev.id} v${prev.version}` : "No earlier version"}</b></div>
+        <div className="diff-head"><b>New rule {src.full.id} v{src.full.version}</b></div>
+        {rows.map((r, i) => (
+          <div key={i} className="diff-row">
+            <pre className={`dl ${r.left === null ? "empty" : r.kind === "del" ? "del" : r.kind === "chg" ? "chg" : ""}`}>{r.left === null ? " " : `${mark(r.kind, "l")} ${r.left}`}</pre>
+            <pre className={`dl ${r.right === null ? "empty" : r.kind === "add" ? "add" : r.kind === "chg" ? "chg" : ""}`}>{r.right === null ? " " : `${mark(r.kind, "r")} ${r.right}`}</pre>
+          </div>))}
+      </div>
+    </div>
   );
 }
 

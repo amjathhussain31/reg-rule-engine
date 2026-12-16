@@ -97,6 +97,7 @@ def test_rule_source_returns_rule_clause_and_span_and_hides_text_from_an_auditor
     r = c.get("/cases/case-1/rule", headers=H("tok-approver")).json()
     assert r["rule"]["when"] and r["rule"]["rule_hash"].startswith("sha256:") and r["obligation_id"]
     assert r["clause"]["text"] and r["span"] and r["span"] in r["clause"]["text"]
+    assert r["full"]["when"] == r["rule"]["when"] and "previous" in r        # full body for the side-by-side diff
     a = c.get("/cases/case-1/rule", headers=H("tok-auditor")).json()
     assert a["clause"]["text"] is None and a["span"] is None and a["rule"]["when"]
     assert c.get("/cases/case-1/rule", headers=H("tok-owner")).status_code == 403

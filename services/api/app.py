@@ -240,6 +240,13 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
             ob_id = (body.get("provenance") or {}).get("obligation")
             ob = registry.get_obligations([ob_id])[0] if ob_id else None
             clause = None
+            previous = None
+            try:   # the version this one replaces, for the side-by-side diff (a new rule has none)
+                d = registry.get_approval_pack(st["pack_id"]).diff if st.get("pack_id") else None
+                if d is not None:
+                    previous = registry.get_rule_version(d.before)
+            except Exception:  # noqa: BLE001  (no pack yet, or the old version is gone: show the new rule alone)
+                previous = None
             show_text = ob is not None and readable(f"obligation:{ob.id}") and p.roles != frozenset({"auditor"})
             if ob is not None:
                 c = registry.get_clause(ob.clause_id)
@@ -250,6 +257,7 @@ def create_app(*, port, registry, audit, upload_root: Path, gates,
         return {"rule": {"id": body.get("id"), "version": body.get("version"), "when": body.get("when"),
                          "action": body.get("action"), "rationale": body.get("rationale"),
                          "rule_hash": st["rule"].get("rule_hash")},
+                "full": body, "previous": previous,
                 "obligation_id": ob_id, "clause": clause,
                 "span": ob.span_text if ob is not None and show_text else None}
 

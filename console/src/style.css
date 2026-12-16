@@ -108,3 +108,9 @@ pre.json { background: var(--tint); border-radius: 8px; padding: 10px 12px; max-
 .modal { background: #fff; border-radius: 12px; width: min(1000px, 100%); max-height: 90vh; overflow: auto; padding: 18px 22px; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .split { display: grid; grid-template-columns: 1fr 1.2fr; gap: 18px; } @media (max-width: 760px) { .split { grid-template-columns: 1fr; } }
+/* full rule diff */
+.diff2 { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.diff-head { background: var(--tint); padding: 8px 12px; color: var(--navy); }
+.diff-row { display: contents; }
+.dl { margin: 0; padding: 1px 12px; font: 12.5px/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; border-top: 1px solid #f0f4f4; background: #fff; }
+.dl.del { background: #fde4e2; } .dl.add { background: #dcf5e6; } .dl.chg { background: #fff1cf; } .dl.empty { background: #f5f8f8; }
