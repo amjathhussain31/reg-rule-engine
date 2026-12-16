@@ -121,6 +121,8 @@ class ObligationExtractor:
         obligations = [o.model_copy(update={"extraction": {**o.extraction, "model": model}}) for o in obligations]
         clar = [ClarificationRequest(
             id="clar:" + short_hash(o.id), case_id=case_id, clause_ids=[make_id("clause", o.clause_id)], blocking=False,
-            question=f"Clause {o.clause_id} uses '{o.modality}' wording: is it binding for us (MUST) or optional?",
+            question=(f"Clause {o.clause_id.split('/', 1)[-1]} says \"{o.span_text[:110].rstrip()}"
+                      f"{'...' if len(o.span_text) > 110 else ''}\": the wording is '{o.modality}'. "
+                      "Is this binding for us (MUST) or optional?"),
             options=["MUST", o.modality, "not applicable"]) for o in obligations if o.modality in ("SHOULD", "MAY")]
         return ExtractionResult(obligations, clar, leftover, attempts, model)

@@ -57,6 +57,9 @@ def test_should_and_may_become_clarifications():
     client = ScriptedClient({"obligations": [item("8(a)", span, modality="MAY")]})
     r = ObligationExtractor(client).run("case-9", circ(), ONE)
     assert len(r.clarifications) == 1 and r.clarifications[0].case_id == "case-9"
+    q = r.clarifications[0].question          # readable: names the clause and quotes its wording, no ids
+    assert "8(a)" in q and "All recurring transactions may be authorised" in q and "binding for us" in q
+    assert "clar:" not in q and "RBI-" not in q
 
 
 def test_injection_cannot_close_the_document_block_and_json_is_found_in_fences():

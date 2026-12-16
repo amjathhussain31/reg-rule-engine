@@ -188,11 +188,16 @@ function Evidence({ id }: { id: string }) {
       <div className="card">
         <h3>Evidence pack <code>{p.id}</code></h3>
         <h4>Risk ranking</h4>
-        <ol>{(p.risk_rank as string[]).map((r) => <li key={r}>{r}</li>)}</ol>
+        {p.risk_rank.length ? <ol>{(p.risk_rank as string[]).map((r) => {
+          const [sev, ...rest] = r.split(": ");
+          return <li key={r}><span className={`pill sev-${sev}`}>{sev}</span> {rest.join(": ")}</li>;
+        })}</ol> : <p className="muted">No risks recorded.</p>}
         <h4>Critic findings</h4>
         {p.critic_findings.length ? <ul>{(p.critic_findings as string[]).map((r) => <li key={r}>{r}</li>)}</ul> : <p className="muted">None.</p>}
         <h4>Open questions</h4>
-        {p.open_questions.length ? <ul>{(p.open_questions as string[]).map((r) => <li key={r}>{r}</li>)}</ul> : <p className="muted">None.</p>}
+        {p.open_questions.length ? <ul>{(p.open_questions as string[]).map((r) => <li key={r}>{r.startsWith("clar:")
+          ? "A question was raised for this case, but its text was not kept (case created before questions were stored in readable form)."
+          : r}</li>)}</ul> : <p className="muted">None.</p>}
       </div>)}
     </Show>
   );

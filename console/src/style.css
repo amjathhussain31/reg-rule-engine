@@ -23,3 +23,6 @@ blockquote { margin: 4px 0; padding-left: 10px; border-left: 3px solid #c8cdd8; 
 .pill.not_automatable, .pill.not_drafted { background: #fdf0d5; color: #8a5a00; }
 .pill.covered { background: #e8e8ef; color: #444; }
 .pill.not_applicable { background: #f6e0e0; color: #8a1f1f; }
+.pill.sev-high { background: #f6e0e0; color: #8a1f1f; }
+.pill.sev-medium { background: #fdf0d5; color: #8a5a00; }
+.pill.sev-low { background: #e8eef7; color: #35405a; }

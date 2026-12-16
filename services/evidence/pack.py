@@ -9,6 +9,7 @@ everything it derives from (the registry computes that).
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 from services.contracts import errors
 from services.contracts.ids import make_id
@@ -17,6 +18,7 @@ from services.rules.service import LocalRuleService
 
 _NS = uuid.UUID("c1b7d3a2-5e4f-4a6b-8c9d-0e1f2a3b4c5d")
 HIGH_FLAGS = ("VOLUME", "SEGMENT", "NOT_CROSS_CHECKED", "UNBACKTESTABLE")
+FIRE_RATE_REVIEW = Decimal("0.05")   # [A] above this share of records a reviewer should look at the scope
 
 
 def pack_id(ref: RuleRef, impact_id: str) -> str:
@@ -46,11 +48,7 @@ class PackBuilder:
                    "engine_version": rep.engine_version, "result_hash": rep.result_hash}
         if rep.delta_vs_current is not None:
             summary["delta_vs_current"] = rep.delta_vs_current.model_dump(mode="json")
-        risks = [f"high: guardrail {f}" for f in rep.guardrail_flags if any(h in f for h in HIGH_FLAGS)]
-        risks += [f"medium: guardrail {f}" for f in rep.guardrail_flags if not any(h in f for h in HIGH_FLAGS)]
-        if diff is not None and diff.conflicts:
-            risks += [f"high: conflict {c}" for c in diff.conflicts]
-        risks += [f"high: critic {c}" for c in (critic_findings or []) if c.startswith(("high", "critical"))]
+        risks = self._risks(rep, diff, lineage, critic_findings or [])
         label = self.registry.label_of(f"rule:{rule.rule_id}@{rule.version}")
         for i in lineage.impacts:
             label = max(label, self.registry.label_of(i))
@@ -61,8 +59,49 @@ class PackBuilder:
         self.registry.put_approval_pack(pack)
         return pack
 
+    def _risks(self, rep, diff, lineage, critic_findings: list[str]) -> list[str]:
+        """The risk ranking: every line is "<high|medium|low>: <sentence a reviewer can act on>", highest first.
+        Built only from stored facts (no model). Thresholds marked [A] are assumptions the owner may change."""
+        risks = [f"high: guardrail {f} was raised by the backtest" for f in rep.guardrail_flags
+                 if any(h in f for h in HIGH_FLAGS)]
+        risks += [f"medium: guardrail {f} was raised by the backtest" for f in rep.guardrail_flags
+                  if not any(h in f for h in HIGH_FLAGS)]
+        if diff is not None and diff.conflicts:
+            risks += [f"high: conflict with an existing rule: {c}" for c in diff.conflicts]
+        for c in critic_findings:
+            if c.startswith(("high", "critical")):
+                risks.append(f"high: critic {c}")
+            elif c.startswith("medium"):
+                risks.append(f"medium: critic {c}")
+        rate = rep.fire_rate
+        share = f"{rate * 100:.2f} % of the backtest records ({rep.fires} of {rep.records})"
+        if rate > FIRE_RATE_REVIEW:
+            risks.append(f"medium: the rule fires on {share}: more than {FIRE_RATE_REVIEW * 100:.0f} % [A], check the "
+                         "scope against the clause before approving")
+        else:
+            risks.append(f"low: the rule fires on {share}, within the expected range")
+        try:
+            if self.registry.get_snapshot_pin(rep.snapshot_id).synthetic:
+                risks.append(f"medium: the backtest ran on SYNTHETIC data ({rep.snapshot_id}): the rates are not "
+                             "this bank's real rates")
+        except errors.ContractError:
+            risks.append(f"medium: snapshot {rep.snapshot_id} has no recorded origin")
+        if diff is None:
+            risks.append("medium: a new rule (no earlier version), so there is nothing to compare it with")
+        try:
+            gaps = [m for m in self.registry.get_mappings(lineage.mappings) if m.verdict == "GAP"]
+        except errors.ContractError:
+            gaps = []
+        if gaps:
+            risks.append("low: no existing bank policy covers this obligation (policy GAP): the rule is the only check")
+        risks.append("medium: obligation criticality is not recorded, so canary and live are treated as critical and "
+                     "need 2 distinct approvers")
+        order = {"high": 0, "medium": 1, "low": 2}
+        return sorted(risks, key=lambda r: order.get(r.split(":", 1)[0], 3))
+
     @staticmethod
     def risk_tier(pack: ApprovalPack) -> str:
-        if any(r.startswith("high") for r in pack.risk_rank):
+        ranks = {r.split(":", 1)[0] for r in pack.risk_rank}
+        if "high" in ranks:
             return "high"
-        return "medium" if pack.risk_rank else "low"
+        return "medium" if "medium" in ranks else "low"

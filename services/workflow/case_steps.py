@@ -123,7 +123,7 @@ class CaseSteps:
                     role="agent", obligations_count=len(ids), needs_human_count=len(ex.needs_human),
                     clarifications_count=len(ex.clarifications), attempts_count=ex.attempts)
         return {"obligation_ids": ids, "needs_human": len(ex.needs_human),
-                "clarifications": [c.id for c in ex.clarifications], "critic": findings}
+                "clarifications": list(dict.fromkeys(c.question for c in ex.clarifications)), "critic": findings}
 
     # 4. policy mapping
     def map_policies(self, case_id: str, obligation_ids: list[str]) -> list[str]:
