@@ -1,576 +1,836 @@
 {
- "uid": "regengine-overview",
- "title": "Rule engine: overview",
- "tags": [
-  "regengine"
- ],
- "timezone": "browser",
- "schemaVersion": 39,
- "version": 1,
- "refresh": "15s",
- "time": {
-  "from": "now-1h",
-  "to": "now"
- },
- "panels": [
-  {
-   "id": 1,
-   "title": "Audit chain",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "The hash chain over every audit event verifies end to end.",
-   "gridPos": {
-    "x": 0,
-    "y": 0,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "red",
-        "value": null
-       },
-       {
-        "color": "green",
-        "value": 1
-       }
-      ]
-     },
-     "mappings": [
-      {
-       "type": "value",
-       "options": {
-        "1": {
-         "text": "VERIFIED"
+  "uid": "regengine-overview",
+  "title": "Rule engine: overview",
+  "tags": [
+    "regengine"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "15s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Audit chain",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "The hash chain over every audit event verifies end to end.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "VERIFIED"
+                },
+                "0": {
+                  "text": "BROKEN"
+                }
+              }
+            }
+          ]
         },
-        "0": {
-         "text": "BROKEN"
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "regengine_audit_chain_verified",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
         }
-       }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
       }
-     ]
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "regengine_audit_chain_verified",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 2,
-   "title": "Rollouts halted or rolled back",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "A human must decide (invariant 7).",
-   "gridPos": {
-    "x": 6,
-    "y": 0,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "sum(regengine_rollouts_in_state)",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 3,
-   "title": "Rollback unverified",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 12,
-    "y": 0,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 1
-       }
-      ]
-     }
-    },
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "regengine_rollouts_rollback_unverified",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 4,
-   "title": "Exporter up",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 18,
-    "y": 0,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "red",
-        "value": null
-       },
-       {
-        "color": "green",
-        "value": 1
-       }
-      ]
-     },
-     "mappings": [
-      {
-       "type": "value",
-       "options": {
-        "1": {
-         "text": "UP"
+      "id": 2,
+      "title": "Rollouts halted or rolled back",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "A human must decide (invariant 7).",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
         },
-        "0": {
-         "text": "DOWN"
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(regengine_rollouts_in_state)",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
         }
-       }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
       }
-     ]
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "regengine_exporter_up",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 5,
-   "title": "Cases waiting for a decision",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 0,
-    "y": 5,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "regengine_cases_pending_approval",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 6,
-   "title": "Oldest waiting case",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 6,
-    "y": 5,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "s",
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 86400
-       }
-      ]
-     }
+      "id": 3,
+      "title": "Rollback unverified",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "regengine_rollouts_rollback_unverified",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "regengine_cases_pending_approval_oldest_age_seconds",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 7,
-   "title": "Guardrail flags awaiting review",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 12,
-    "y": 5,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "orange",
-        "value": 1
-       }
-      ]
-     }
+      "id": 4,
+      "title": "Exporter up",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "UP"
+                },
+                "0": {
+                  "text": "DOWN"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "regengine_exporter_up",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "regengine_backtest_guardrail_flags",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 8,
-   "title": "Model circuits open",
-   "type": "stat",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 18,
-    "y": 5,
-    "w": 6,
-    "h": 5
-   },
-   "fieldConfig": {
-    "defaults": {
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "green",
-        "value": null
-       },
-       {
-        "color": "red",
-        "value": 1
-       }
-      ]
-     }
+      "id": 5,
+      "title": "Cases waiting for a decision",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "regengine_cases_pending_approval",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "sum(regengine_gateway_circuit_open) or vector(0)",
-     "legendFormat": "",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {
-    "reduceOptions": {
-     "calcs": [
-      "lastNotNull"
-     ]
-    }
-   }
-  },
-  {
-   "id": 9,
-   "title": "Gateway requests by outcome (per minute)",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 0,
-    "y": 10,
-    "w": 12,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "sum by (outcome) (rate(gateway_requests_total[5m])) * 60",
-     "legendFormat": "{{outcome}}",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {}
-  },
-  {
-   "id": 10,
-   "title": "Model tokens per minute",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 12,
-    "y": 10,
-    "w": 12,
-    "h": 8
-   },
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "targets": [
-    {
-     "refId": "A",
-     "expr": "sum by (model) (rate(gateway_tokens_total[5m])) * 60",
-     "legendFormat": "{{model}}",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {}
-  },
-  {
-   "id": 11,
-   "title": "Mean gateway latency (ms)",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 0,
-    "y": 18,
-    "w": 12,
-    "h": 7
-   },
-   "fieldConfig": {
-    "defaults": {
-     "unit": "ms"
+      "id": 6,
+      "title": "Oldest waiting case",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 6,
+        "y": 5,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 86400
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "regengine_cases_pending_approval_oldest_age_seconds",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     },
-    "overrides": []
-   },
-   "targets": [
     {
-     "refId": "A",
-     "expr": "sum(rate(gateway_latency_ms_sum[5m])) / sum(rate(gateway_latency_ms_count[5m]))",
-     "legendFormat": "mean",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
-    }
-   ],
-   "options": {}
-  },
-  {
-   "id": 12,
-   "title": "Audit events in the chain",
-   "type": "timeseries",
-   "datasource": {
-    "type": "prometheus",
-    "uid": "regengine-prom"
-   },
-   "description": "",
-   "gridPos": {
-    "x": 12,
-    "y": 18,
-    "w": 12,
-    "h": 7
-   },
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "targets": [
+      "id": 7,
+      "title": "Guardrail flags awaiting review",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "regengine_backtest_guardrail_flags",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
     {
-     "refId": "A",
-     "expr": "regengine_audit_events",
-     "legendFormat": "events",
-     "datasource": {
-      "type": "prometheus",
-      "uid": "regengine-prom"
-     }
+      "id": 8,
+      "title": "Model circuits open",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 18,
+        "y": 5,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(regengine_gateway_circuit_open) or vector(0)",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "Gateway requests by outcome (per minute)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "REAL model traffic only (job=gateway). Demo runs on the scripted gateway are a separate job and never counted here. Empty line = no requests in the window.",
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (outcome) (rate(gateway_requests_total{job=\"gateway\"}[5m])) * 60 or vector(0)",
+          "legendFormat": "{{outcome}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {}
+    },
+    {
+      "id": 10,
+      "title": "Model tokens per minute",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "Tokens reported by the real provider (job=gateway). The scripted demo gateway has no tokens.",
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (model) (rate(gateway_tokens_total{job=\"gateway\"}[5m])) * 60 or vector(0)",
+          "legendFormat": "{{model}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {}
+    },
+    {
+      "id": 11,
+      "title": "Mean gateway latency (ms)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(gateway_latency_ms_sum{job=\"gateway\"}[5m])) / sum(rate(gateway_latency_ms_count{job=\"gateway\"}[5m]))",
+          "legendFormat": "mean",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {}
+    },
+    {
+      "id": 12,
+      "title": "Audit events in the chain",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "",
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 7
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "regengine_audit_events",
+          "legendFormat": "events",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {}
+    },
+    {
+      "id": 13,
+      "title": "Model requests in range",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "All real model requests in the selected time range (restarts of the gateway do not reset it).",
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "VERIFIED"
+                },
+                "0": {
+                  "text": "BROKEN"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(gateway_requests_total{job=\"gateway\"}[$__range])) or vector(0)",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 14,
+      "title": "Model requests failed or denied",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "Real requests whose outcome was not ok (denied by policy, provider error).",
+      "gridPos": {
+        "x": 6,
+        "y": 25,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "VERIFIED"
+                },
+                "0": {
+                  "text": "BROKEN"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(gateway_requests_total{job=\"gateway\",outcome!=\"ok\"}[$__range])) or vector(0)",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "Model tokens in range",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "Tokens reported by the real provider in the selected range.",
+      "gridPos": {
+        "x": 12,
+        "y": 25,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "VERIFIED"
+                },
+                "0": {
+                  "text": "BROKEN"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(gateway_tokens_total{job=\"gateway\"}[$__range])) or vector(0)",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 16,
+      "title": "Demo (scripted) requests in range",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "regengine-prom"
+      },
+      "description": "Demo runs only: fixed answers, no model, kept apart from the real counters above.",
+      "gridPos": {
+        "x": 18,
+        "y": 25,
+        "w": 6,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "VERIFIED"
+                },
+                "0": {
+                  "text": "BROKEN"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(gateway_requests_total{job=\"gateway-scripted\"}[$__range])) or vector(0)",
+          "legendFormat": "",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "regengine-prom"
+          }
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
     }
-   ],
-   "options": {}
-  }
- ]
+  ]
 }

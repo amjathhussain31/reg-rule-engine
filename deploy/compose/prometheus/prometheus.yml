@@ -7,7 +7,10 @@ scrape_configs:
     static_configs: [{targets: ["localhost:9090"]}]
   - job_name: gateway               # token usage, request outcomes, circuit breakers (no ids, no text)
     metrics_path: /metrics
-    static_configs: [{targets: ["gateway:8000"]}]
+    static_configs: [{targets: ["gateway:8000"], labels: {traffic: real}}]
+  - job_name: gateway-scripted      # DEMO traffic (fixed answers, no model): its own job so it never mixes with real counters
+    metrics_path: /metrics
+    static_configs: [{targets: ["gateway-scripted:8000"], labels: {traffic: demo}}]
   - job_name: exporter              # audit chain, rollouts, approval queue (reads Postgres)
     metrics_path: /metrics
     static_configs: [{targets: ["exporter:9100"]}]

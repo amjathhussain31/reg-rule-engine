@@ -19,6 +19,7 @@ from tests.agents_helpers import GOOD_8A_RULE, emandate_extraction
 
 app = FastAPI(title="SCRIPTED gateway (demo only)")
 LOG: list[str] = []
+COUNTS: dict[str, int] = {}
 
 
 def answer(task: str, messages: list[dict]):
@@ -53,5 +54,18 @@ async def chat(request: Request):
         return JSONResponse(status_code=400, content={"error": {"code": "unknown_task",
                                                                 "message": f"no scripted answer for {task!r}"}})
     LOG.append(task)
+    COUNTS[task] = COUNTS.get(task, 0) + 1
     return JSONResponse(content={"choices": [{"message": {"role": "assistant", "content": json.dumps(out)}}]},
                         headers={"X-Model-Used": "scripted-demo", "X-Data-Class": "public"})
+
+
+@app.get("/metrics")
+def metrics():
+    """Prometheus: demo requests per task. Scraped as its own job (`gateway-scripted`, traffic=demo) so demo and test
+    runs never reach the real gateway's counters. No tokens: a scripted answer has none."""
+    from fastapi.responses import PlainTextResponse
+
+    from services.observability.prom import render
+    fam = ("gateway_requests_total", "counter", "scripted demo requests by task",
+           [({"task": t, "outcome": "ok", "model": "scripted-demo"}, n) for t, n in sorted(COUNTS.items())])
+    return PlainTextResponse(render([fam]), media_type="text/plain; version=0.0.4")
