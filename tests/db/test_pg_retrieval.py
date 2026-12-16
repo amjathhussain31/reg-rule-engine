@@ -62,7 +62,7 @@ def test_bad_k_and_bad_chunks_are_refused(ix):
 
 
 def test_a_loaded_policy_chunk_has_an_internal_label_the_gateway_can_read(ix):
-    """The mapper quotes `policy:<chunk id>` to the model: an unlabelled id is refused (403), so loading must label it."""
+    """The mapper quotes `policy:<chunk id>` to the model: an unlabelled id is refused (403): loading labels it."""
     from services.registry.labels import Label
     reg, index = ix
     text = "AFA is required above INR 15,000."
