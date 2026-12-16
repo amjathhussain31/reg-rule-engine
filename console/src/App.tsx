@@ -367,7 +367,7 @@ function DiffView({ id }: { id: string }) {
         {p.diff.conflicts.length > 0 && <><h4>Potential conflicts</h4><ul>{p.diff.conflicts.map((c: string) => <li key={c}>{c}</li>)}</ul></>}
       </div>) : <p className="muted">New rule: nothing to compare with.</p>}
     </Show>
-    {r && <FullDiff src={r} />}
+    {r && r.previous && <FullDiff src={r} />}
     </>
   );
 }
