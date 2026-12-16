@@ -105,6 +105,19 @@ Each step says what you should see. **[T]** = checked from a terminal on 2026-12
     rules with no model call.
 11. **Audit and metrics [B][T].** Audit tab of any case: every step, `chain verified`. Grafana: "Audit chain" VERIFIED.
 
+## See every step and its output (trace tool)
+After any case has run (real or scripted models), print all steps with the real data of each one:
+```
+python tools/trace_case.py            # newest case
+python tools/trace_case.py case-1     # a named case
+python tools/trace_case.py case-1 --full    # complete texts, every mapping and audit event, the whole rule JSON
+```
+It needs only the running stack (it reads Postgres and Temporal through `docker compose exec`), whatever the sign-in
+mode is. Sections: 1 submission, 2 Temporal timeline (seconds per activity), 3 obligations with verbatim spans,
+4 policy mapping, 5 the drafted rule, 6 backtest, 7 evidence pack, 8 approvals, 9 deployment and rollout events,
+10 audit trail. Each section says whether a language model or plain code produced it. Real models show up as long
+`extract_obligations` / `author_rule` times (tens of seconds); scripted answers take well under a second.
+
 ## What the walkthrough proves, and what it does not
 Proven by the steps: lineage and grounding, maker-checker, approval bound to the rule hash, two distinct approvers for
 canary/live, signed tokens verified in a separate deployment process that holds only the public key, monitor-driven halt
