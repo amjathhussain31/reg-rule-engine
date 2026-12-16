@@ -138,3 +138,12 @@ Drools (skipped), per-service database roles, high availability, and email/pager
 | Case says `NoRuleDrafted` | the model judged the top obligations not expressible as a rule; use a new circular id and rerun |
 | Console shows an old page | `make console` then reload (the API serves `console/dist`) |
 | Something odd after a rebuild | `make stop && make run` |
+
+## Temporal shows old workflows still "Running" or "Failed"
+
+- A rollout that halted or rolled back stays **Running** on purpose: it waits for a human to resume or abandon it
+  (invariant 7). Demo and test runs leave these behind. `make clean-workflows DRY=1` lists what would be ended;
+  `make clean-workflows` terminates only test/demo ids (see `tools/clean_workflows.py`). Your own cases are never touched.
+- A case **Failed** with `gateway 502 all_providers_failed` means the model provider refused every call (for Groq's
+  free tier: the daily request limit). Wait for the quota, or run with `MODELS=scripted`, and submit the circular again
+  under a new case id.

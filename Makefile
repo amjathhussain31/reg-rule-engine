@@ -1,4 +1,4 @@
-.PHONY: run stop console feed-spike feed-normal up down app test test-fast fuzz lint schemas check-schemas compose-lint opa-test lock install demo demo-inline
+.PHONY: clean-workflows run stop console feed-spike feed-normal up down app test test-fast fuzz lint schemas check-schemas compose-lint opa-test lock install demo demo-inline
 PY ?= python3
 
 install:       ## install from the hash-pinned lock (use a Python 3.12 virtualenv)
@@ -44,6 +44,9 @@ feed-spike:    ## demo: make the synthetic traffic drift (a running rollout shou
 	docker compose exec -T worker-deploy sh -c "echo spike > /app/var/feed/mode"
 feed-normal:   ## demo: back to normal synthetic traffic
 	docker compose exec -T worker-deploy sh -c "echo normal > /app/var/feed/mode"
+
+clean-workflows:  ## terminate RUNNING test/demo Temporal workflows only (DRY=1 to preview); see tools/clean_workflows.py
+	$(PY) tools/clean_workflows.py $(if $(DRY),--dry)
 
 run:           ## the whole application on Docker: MODELS=real|scripted AUTH=oidc|dev (see docs/RUN_FULL.md)
 	PY=$(PY) ./tools/run_full.sh

@@ -180,6 +180,7 @@ def main() -> int:
     firing = [x["labels"]["alertname"] for x in alerts if x["state"] == "firing"]
     res_ana = call("POST", f"/cases/{cc}/rollout/resume", "ana")[0]
     later = call("GET", f"/cases/{cc}/rollout", "asha")[1].get("state")
+    call("POST", f"/cases/{cc}/rollout/abandon", "asha")   # a halted rollout waits for a human: end it
     breach = " ".join(sc.get("breaches", []))
     ok = sc.get("state") in ("halted", "rolled_back") and "outside" in breach and "RolloutHalted" in firing \
         and res_ana == 403 and later in ("halted", "rolled_back")
